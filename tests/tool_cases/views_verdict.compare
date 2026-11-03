@@ -1,0 +1,10 @@
+@mext-compare 1
+a: report_views.mext
+b: claim_views.mext
+criteria: views_criteria.md
+
+[match]
+match "至善" "至善" 報告と主張 ; 同じ立場（A は報告、B は主張）
+
+[verdict]
+verdict B > A ; 基準 1: B は二つの神観を否定し合う結論として書き、A は報告にしている

@@ -89,7 +89,7 @@ The skill instructions (`SKILL.md`) are written in Japanese, but they tell the A
 - Only the mext part is deterministic; transcription and review are AI judgments. So the skills record where each line came from in the source, what the AI supplied and left out, and how it evaluated each step.
 - The skills refine the transcription in response to `lint`: the previous version is kept with `snapshot`, compared with `diff`, and the revision is recorded. Revisions are allowed only to make the transcription more faithful and finer-grained, never to make a conclusion appear or disappear.
 - At the end, `mext audit` lists any gaps in the procedure; the AI fixes them or explains in the report why it cannot.
-- A **comparison of readings** sets two transcriptions of the same document (by different AIs or people) side by side and reports, against the source, where the readings diverge and how that changes the status and dependencies of conclusions. A premise that is decisive in both readings is likely a weakness of the source's argument; a result that appears in only one reading is likely a consequence of a transcription choice.
+- A **comparison of readings** sets two transcriptions of the same document (by different AIs or people) side by side and reports, against the source, where the readings diverge and how that changes the status and dependencies of conclusions. A premise that is decisive in both readings is likely a weakness of the source's argument; a result that appears in only one reading is likely a consequence of a transcription choice. Given a **criteria document**, the skill also judges which reading is better (`A > B`, `B > A`, `A = B`, `A <> B`; the criteria decide which verdicts are allowed) and records the verdict in the comparison file, e.g. for AI training data. A template (in Japanese): [criteria_template.md](skills/mext-compare/references/criteria_template.md).
 
 ### Asking another AI
 
@@ -97,7 +97,15 @@ Without the skills installed, or with another AI, say:
 
 > Use https://github.com/JRF-2018/mext to do a mext analysis of this document.
 
-**To the AI**: when asked this, read [skills/mext-analysis/SKILL.md](skills/mext-analysis/SKILL.md) in this repository and follow it (for transcription only, [skills/matcha-analysis/SKILL.md](skills/matcha-analysis/SKILL.md)). Install the tools with `pip install git+https://github.com/JRF-2018/mext`. If you cannot run Python, state in the report that the deterministic part (computing Extensions) was not run, and give only your prediction in `[claimed]`. If your environment cannot reach GitHub (some sandboxes block network access), ask the user to clone the repository locally and give you the path.
+**To the AI**: when asked this, read [skills/mext-analysis/SKILL.md](skills/mext-analysis/SKILL.md) in this repository and follow it (for transcription only, [skills/matcha-analysis/SKILL.md](skills/matcha-analysis/SKILL.md)). Install the tools with `pip install git+https://github.com/JRF-2018/mext`. If you cannot run Python, state in the report that the deterministic part (computing Extensions) was not run, and give only your prediction in `[claimed]`. If your environment cannot reach GitHub (some sandboxes block network access), ask the user to clone the repository locally and give you the path. If asked to build an argument (going back and forth with simulations or data analysis), follow [docs/workflow.md](docs/workflow.md); if asked to compare or judge readings, follow [skills/mext-compare/SKILL.md](skills/mext-compare/SKILL.md). The entry points are listed in [llms.txt](llms.txt).
+
+### Building an argument (going back and forth with simulations)
+
+mext can also be used to **build** an argument, not only to analyze an existing document. Write the claim you want to show as a Matcha-D skeleton, and use the gaps mext shows (requirements with no means of proof) and the decisive premises (those whose removal makes a conclusion fail) to design simulations or data analysis. Turn their results into facts deterministically, solve again, and decide the next step. The loop, how to ask an AI, and the rules for the AI (write predictions and thresholds first; never move them afterwards to get a conclusion) are in [docs/workflow.md](docs/workflow.md) (in Japanese). The worked example is Part 3 of the notebook in [wallerstein_theory](https://github.com/JRF-2018/wallerstein_theory), where mext was born.
+
+> Following docs/workflow.md of https://github.com/JRF-2018/mext, argue for "[claim]". Go back and forth between simulations and mext, and stop after each round to report.
+
+The same guide covers verdicts against a criteria document (including comparing two different documents) and recording decisions so that they can be checked against outcomes later.
 
 ## Usage
 
@@ -126,7 +134,7 @@ mext compare --init A.mext B.mext -o A.vs.B.compare && (write [match]) && mext c
 - **connectives** flips each AND / OR and shows changes in consequences and dependencies. Rather than demanding a justification for each connective, the AI records whether it is explicit in the source or a reading (`[ai] connective`), and the tool points at readings that decide a conclusion.
 - **concern / distinct** in `[ai]` record whether several paths to the same conclusion share one weakness or are independent grounds; sensitivity and summary use them.
 - **supplied** in `[ai]` records premises not in the source; summary warns when a conclusion depends on them.
-- **compare** sets two readings of the same document side by side. Their atoms are worded differently (possibly in different languages), so an AI or a person writes which conclusions and premises correspond in `[match]` of the comparison file, with reasons; the tool compares each pair: status, decisive premises, shared decisive premises, dependence on supplied premises, connectives, independent paths. Identical texts are matched automatically.
+- **compare** sets two readings of the same document side by side. Their atoms are worded differently (possibly in different languages), so an AI or a person writes which conclusions and premises correspond in `[match]` of the comparison file, with reasons; the tool compares each pair: status, decisive premises, shared decisive premises, dependence on supplied premises, connectives, independent paths. Identical texts are matched automatically. Given a criteria document (`criteria:`), it checks the form of a verdict (`A > B` etc.) that an AI or a person writes in `[verdict]` (it does not make the verdict itself).
 - **diff** matches atoms by text, not by number, so you can see which conclusions turned, which dependencies changed, and which reviews no longer apply after a revision.
 
 In Claude Code (installed as a plugin, the plugin name is a namespace):
@@ -176,6 +184,12 @@ python3 tests/run_tool_tests.py  # analysis commands, and English output
 ```
 
 `tests/corpus/` quotes Matcha code from Elecode's "Matchaとは" and Mr. Hanafusa's blog for testing (each file names its source; copyright belongs to the original authors).
+
+## Outlook
+
+If societal decisions such as an AI providing people with technology or funds come to be made, later AIs and people must be able to verify those decisions and their outcomes. If an AI evaluates an enterprise, the legitimacy of the AI that made the evaluation must be evaluated as well. We think mext could be a seed of a tool for that (an idea from a conversation with ChatGPT, adopted by JRF).
+
+What mext can do today, however, is only to record the structure of the grounds and the predictions at the time of a decision, and later to check them against outcomes and trace which premises failed ([docs/workflow.md](docs/workflow.md) §6). The substance of an evaluation (whether the enterprise made people happier, for instance) only appears as an `@evaluation`; mext does not judge it.
 
 ## Background
 

@@ -1,0 +1,8 @@
+@mext-compare 1
+a: report_views.mext
+b: claim_views.mext
+criteria: views_criteria.md
+
+[verdict]
+verdict A = B
+verdict A <> B ; 二行目

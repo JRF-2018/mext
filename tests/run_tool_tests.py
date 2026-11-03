@@ -754,6 +754,34 @@ try:
     check('compare --init: ひな形はそのまま読める', not cf3.errs and os.path.exists(cf3.a), str(cf3.errs))
 finally:
     shutil.rmtree(d)
+# --- compare の判定（[verdict]）と基準の文書（criteria:）
+cfv = compare.CompareFile(os.path.join(TC, 'views_verdict.compare')).load()
+mdv = compare.compare_md(compare.Reading(cfv.a), compare.Reading(cfv.b), cfv)
+check('compare: 基準の文書の「許す判定:」の行を読む', cfv.allowed == ['A>B', 'B>A', 'A<>B'], str(cfv.allowed))
+check('compare: 判定と理由を §6 に示す', '## 6. 判定' in mdv and '**B > A**（B の読みのほうが優れている' in mdv and '- 理由: 基準 1:' in mdv
+      and '判定の問題' not in mdv, mdv[-800:])
+cfb = compare.CompareFile(os.path.join(TC, 'views_verdict_bad.compare')).load()
+check('compare: 判定が二つ、理由のない判定、基準が許さない判定を知らせる',
+      len(cfb.verdict_errs) == 3 and not cfb.errs and any('許していません' in e for e in cfb.verdict_errs), str(cfb.verdict_errs))
+check('compare: 判定も基準もなければ §6 を出さない', '## 6.' not in md3)
+d = tempfile.mkdtemp()
+try:
+    for f in ('views_criteria.md', 'report_views.mext', 'report_views.matcha', 'claim_views.mext', 'claim_views.matcha'):
+        shutil.copy(os.path.join(TC, f), d)
+    out = os.path.join(d, 'v.compare')
+    with contextlib.redirect_stdout(io.StringIO()):
+        compare.template(compare.Reading(os.path.join(d, 'report_views.mext')), compare.Reading(os.path.join(d, 'claim_views.mext')),
+                         out, os.path.join(d, 'views_criteria.md'))
+    txt = open(out, encoding='utf-8').read()
+    check('compare --init --criteria: criteria: の行と [verdict] と許す判定を書く',
+          'criteria: views_criteria.md' in txt and '[verdict]' in txt and 'この基準が許す判定: A>B B>A A<>B' in txt, txt)
+    with open(out, 'a', encoding='utf-8') as f:
+        f.write('verdict A<>B ; 基準 1 では決まらない\n')
+    cfi = compare.CompareFile(out).load()
+    check('compare --init --criteria: ひな形に判定を足せばそのまま読める', not cfi.errs and not cfi.verdict_errs
+          and cfi.verdicts[0][0] == 'A<>B', str(cfi.errs + cfi.verdict_errs))
+finally:
+    shutil.rmtree(d)
 i18n.set_lang('en')
 try:
     d = tempfile.mkdtemp()
@@ -766,6 +794,26 @@ try:
     check('English output: compare に日本語が残らない', not bad, ''.join(bad)[:40])
 finally:
     i18n.set_lang('ja')
+
+# --- 文書の写し: docs/ と skills/*/references/ の写しが同じであること
+ROOT = os.path.join(HERE, '..')
+for doc, copy in (('docs/mext.md', 'skills/matcha-default-extensions/references/mext.md'),
+                  ('docs/matcha_grammar.md', 'skills/matcha-default-extensions/references/matcha_grammar.md'),
+                  ('docs/workflow.md', 'skills/mext-analysis/references/workflow.md')):
+    same = open(os.path.join(ROOT, doc), encoding='utf-8').read() == open(os.path.join(ROOT, copy), encoding='utf-8').read()
+    check(f'文書の写し: {copy} が {doc} と同じ', same)
+
+# --- [ai] の解釈できない行の診断に、書式と理由を添える
+from mext import core as _core
+e = []
+_core.parse_ai_line('concern "x" "a" "b" ; r', None, 3, e)
+check('[ai] の診断: concern の名前を " で囲んだことを知らせる', len(e) == 1 and '書式: concern 名前' in e[0] and '囲まない一語' in e[0], str(e))
+e = []
+_core.parse_ai_line('concern x "abc', None, 3, e)
+check('[ai] の診断: 閉じていない " を知らせる', len(e) == 1 and '閉じていない' in e[0], str(e))
+e = []
+_core.parse_ai_line('reviw "a@b" ok', None, 3, e)
+check('[ai] の診断: 知らない語なら、行の頭に置ける語を挙げる', len(e) == 1 and 'fact-kind のどれか' in e[0], str(e))
 
 print(f'失敗 {fail} 件')
 sys.exit(1 if fail else 0)

@@ -9,11 +9,17 @@
     a: tmp7/killing.mext
     b: tmp8/article.mext
 
+    criteria: criteria.md                    ; 任意。判定の基準の文書
+
     [match]
     match "A の結論の文言" "B の結論の文言"   ; 対応の理由
     match "A の評価の文言" "B の評価の文言"   ; 前提どうしも対応づけられる
 
+    [verdict]
+    verdict A > B                            ; 理由（基準のどの項目にあたるか）
+
 どちらの読みが正しいかは示さない。違いは、書き起こしの選択か、原文の読みの違いである。
+判定（[verdict]）は AI（または人）が基準の文書に照らして書くもので、道具は記号・基準が許す判定・理由の有無だけを検査する。
 """
 import difflib
 import os
@@ -37,6 +43,31 @@ REL_LABEL = {'same': ('同じ', 'same'), 'strength': ('強さが違う', 'streng
              'report-claim': ('報告と主張', 'report vs claim'), 'target': ('対象が違う', 'target differs')}
 
 
+# 判定の記号（[verdict] の行と、基準の文書の「許す判定:」の行）
+VERDICTS = ('A>B', 'B>A', 'A=B', 'A<>B')
+VERDICT_LABEL = {'A>B': ('A の読みのほうが優れている', 'reading A is better'),
+                 'B>A': ('B の読みのほうが優れている', 'reading B is better'),
+                 'A=B': ('二つの読みは実質同じ', 'the two readings are substantially the same'),
+                 'A<>B': ('優劣は判定できない', 'neither can be judged better')}
+VERDICT_SHOW = {'A>B': 'A > B', 'B>A': 'B > A', 'A=B': 'A = B', 'A<>B': 'A <> B'}
+CRITERIA_LINE = re.compile(r'^\s*(?:[-*]\s*)?(?:許す判定|verdicts)\s*[:：]\s*(.+?)\s*$', re.I)
+
+
+def norm_verdict(words):
+    v = ''.join(words).replace('＞', '>').replace('＜', '<').replace('＝', '=').replace('≠', '<>')
+    return v.upper() if v.upper() in VERDICTS else None
+
+
+def criteria_allowed(path):
+    """基準の文書の「許す判定: A>B B>A A=B」の行（なければ None = 制限なし）"""
+    for ln in open(path, encoding='utf-8').read().splitlines():
+        m = CRITERIA_LINE.match(ln.replace('`', ''))
+        if m:
+            vs = [norm_verdict(w.split()) for w in re.split(r'[,、，\s]+', m.group(1)) if w]
+            return [v for v in vs if v] or None
+    return None
+
+
 def rel_label(r):
     return REL_LABEL[r][1] if _en() else REL_LABEL[r][0]
 
@@ -51,6 +82,10 @@ class CompareFile:
         self.path = path
         self.a = self.b = None
         self.matches = []     # (A の文言, B の文言, 注, 行番号)
+        self.criteria = None  # 判定の基準の文書
+        self.verdicts = []    # (判定の記号, 理由, 行番号)
+        self.allowed = None   # 基準の文書が許す判定（None = 制限なし）
+        self.verdict_errs = []
         self.errs = []
 
     def load(self):
@@ -65,7 +100,7 @@ class CompareFile:
             if m:
                 sec = m.group(1)
                 continue
-            m = re.match(r'^(a|b):\s*(.+)$', s)
+            m = re.match(r'^(a|b|criteria):\s*(.+)$', s)
             if sec is None and m:
                 setattr(self, m.group(1), os.path.normpath(os.path.join(base, m.group(2).strip())))
                 continue
@@ -75,10 +110,26 @@ class CompareFile:
             if sec == 'match' and len(words) in (3, 4) and words[0] == 'match' and quoted[1] and quoted[2] \
                     and (len(words) == 3 or (not quoted[3] and words[3] in RELATIONS)):
                 self.matches.append((words[1], words[2], note, i, RELATIONS[words[3]] if len(words) == 4 else None))
+            elif sec == 'verdict' and len(words) >= 2 and words[0] == 'verdict' and norm_verdict(words[1:]):
+                self.verdicts.append((norm_verdict(words[1:]), note, i))
             else:
                 self.errs.append(_t('{i} 行目を解釈できません: {l}', 'cannot parse line {i}: {l}', i=i, l=ln.strip()))
         if not (self.a and self.b):
             raise SystemExit(_t('{p}: a: と b: の行が要ります', '{p}: needs the lines a: and b:', p=self.path))
+        if self.criteria:
+            if os.path.exists(self.criteria):
+                self.allowed = criteria_allowed(self.criteria)
+            else:
+                self.verdict_errs.append(_t('基準の文書が見つかりません: {p}', 'criteria document not found: {p}', p=self.criteria))
+        if len(self.verdicts) > 1:
+            self.verdict_errs.append(_t('[verdict] の行が {n} 行あります（判定は一つ）', '[verdict] has {n} lines (give one verdict)', n=len(self.verdicts)))
+        for v, note, i in self.verdicts:
+            if not note:
+                self.verdict_errs.append(_t('{i} 行目: 判定に理由がありません（; の後に、基準のどの項目にあたるかを書く）',
+                                            'line {i}: the verdict has no reason (after ;, say which items of the criteria apply)', i=i))
+            if self.allowed and v not in self.allowed:
+                self.verdict_errs.append(_t('{i} 行目: 判定 {v} は基準の文書が許していません（許す判定: {a}）',
+                                            'line {i}: the criteria do not allow the verdict {v} (allowed: {a})', i=i, v=v, a=' '.join(self.allowed)))
         return self
 
 
@@ -376,7 +427,33 @@ def compare_md(A, B, cf=None, cpath=None):
         out += [_t('## 5. 解決できなかった [match] の行', '## 5. [match] lines that could not be resolved'), '']
         out += [f'- {e}' for e in errs]
         out.append('')
+    if cf and (cf.criteria or cf.verdicts or cf.verdict_errs):
+        out += verdict_md(cf)
     return '\n'.join(out)
+
+
+def verdict_md(cf):
+    out = [_t('## 6. 判定（[verdict]）', '## 6. Verdict ([verdict])'), '',
+           _t('（判定は、AI（または人）が基準の文書に照らして書いたもの。mext は記号、基準が許す判定、理由の有無だけを検査する。'
+              '§1〜§4 の数は判定の材料であって、判定そのものではない）',
+              '(the verdict is written by an AI (or a person) against the criteria document. mext checks only the symbol, whether the '
+              'criteria allow it, and whether a reason is given. The figures in §1-§4 are material for the verdict, not the verdict itself)'), '']
+    if cf.criteria:
+        allowed = ' '.join(cf.allowed) if cf.allowed else _t('（基準の文書に「許す判定:」の行がない。制限なし）', '(no "verdicts:" line in the criteria; unrestricted)')
+        out += [_t('- 基準の文書: {p}', '- Criteria document: {p}', p=os.path.basename(cf.criteria)),
+                _t('- 許す判定: {a}', '- Allowed verdicts: {a}', a=allowed)]
+    else:
+        out.append(_t('- 基準の文書: なし（criteria: の行がない。判定の根拠が比較のファイルの外から確かめられない）',
+                      '- Criteria document: none (no criteria: line; the basis of the verdict cannot be checked outside this file)'))
+    if not cf.verdicts:
+        out.append(_t('- 判定: なし（[verdict] に書く）', '- Verdict: none (write it in [verdict])'))
+    for v, note, i in cf.verdicts:
+        lab = VERDICT_LABEL[v][1] if _en() else VERDICT_LABEL[v][0]
+        out += [_t('- 判定: **{v}**（{l}。{i} 行目）', '- Verdict: **{v}** ({l}; line {i})', v=VERDICT_SHOW[v], l=lab, i=i),
+                _t('- 理由: {r}', '- Reason: {r}', r=note or _t('（なし）', '(none)'))]
+    out += [_t('- **判定の問題**: {e}', '- **Problem with the verdict**: {e}', e=e) for e in cf.verdict_errs]
+    out.append('')
+    return out
 
 
 def review_cell(c):
@@ -394,7 +471,7 @@ def decisive_count(R):
     return cnt
 
 
-def template(A, B, out_path):
+def template(A, B, out_path, criteria=None):
     """比較のファイルのひな形: 自動の対応と、対応のない最終的な結論を注として並べる"""
     base = os.path.dirname(os.path.abspath(out_path))
     concl, prem, _ = pair_matches(None, A, B)
@@ -409,7 +486,10 @@ def template(A, B, out_path):
                 ';   match "text in A" "text in B"   … the same conclusion (or premise); labels and #claim names also work'),
              _t('; 文言が同じ（〔対象〕を除いて同じ）最終的な結論と、文言が同じ前提は、自動で対応づける（ここに書かなくてよい）。',
                 '; Final conclusions with the same text (ignoring 〔target〕) and premises with the same text are matched automatically.'),
-             '', '[match]']
+             '']
+    if criteria:
+        lines.insert(3, f'criteria: {os.path.relpath(os.path.abspath(criteria), base)}')
+    lines.append('[match]')
     ua = [l for l in A.finals if not covered(l, ma, A.finals)]
     ub = [l for l in B.finals if not covered(l, mb, B.finals)]
     sugg = []
@@ -445,6 +525,13 @@ def template(A, B, out_path):
     lines += [f';   {core.qs(A.th.lit_text(l))}' for l in ua]
     lines.append(_t('; 対応のない最終的な結論（B）:', '; final conclusions with no counterpart (B):'))
     lines += [f';   {core.qs(B.th.lit_text(l))}' for l in ub]
+    if criteria:
+        allowed = criteria_allowed(criteria) if os.path.exists(criteria) else None
+        lines += ['', '[verdict]',
+                  _t('; 基準の文書に照らした判定を一行で書く: verdict A>B | B>A | A=B | A<>B   ; 理由（基準のどの項目にあたるか）',
+                     '; write one verdict against the criteria: verdict A>B | B>A | A=B | A<>B   ; reason (which items of the criteria apply)')]
+        if allowed:
+            lines.append(_t('; この基準が許す判定: {a}', '; verdicts these criteria allow: {a}', a=' '.join(allowed)))
     with open(out_path, 'w', encoding='utf-8') as f:
         f.write('\n'.join(lines) + '\n')
 
@@ -457,7 +544,7 @@ def cmd_compare(args):
         out = args.output or '{}.vs.{}.compare'.format(*(os.path.splitext(os.path.basename(f))[0] for f in files))
         if os.path.exists(out):
             raise SystemExit(_t('{o} はすでにあります（上書きしない）', '{o} already exists (not overwritten)', o=out))
-        template(Reading(files[0]), Reading(files[1]), out)
+        template(Reading(files[0]), Reading(files[1]), out, args.criteria)
         print(_t('{o} を書き出しました（[match] に対応を書いてから mext compare {o}）', 'wrote {o} (write correspondences in [match], then run mext compare {o})', o=out))
         return 0
     cf, cpath = None, None
@@ -486,5 +573,6 @@ def add_parsers(sub):
     p.add_argument('files', nargs='+', help='X.compare、または A.mext B.mext / X.compare, or A.mext B.mext')
     p.add_argument('-m', '--match', help='対応を書いた比較のファイル（A.mext B.mext と使う） / comparison file with [match] (with A.mext B.mext)')
     p.add_argument('--init', action='store_true', help='比較のファイルのひな形を書き出す / write a template comparison file')
+    p.add_argument('--criteria', help='判定の基準の文書（--init と使う。criteria: の行と [verdict] を書く） / criteria document for a verdict (with --init)')
     p.add_argument('-o', '--output')
     return {'compare': cmd_compare}

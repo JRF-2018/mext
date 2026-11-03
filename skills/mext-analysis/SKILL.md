@@ -20,6 +20,7 @@ description: 「mext分析」。任意の文書（法律の文書に限らない
   - `../matcha-default-extensions/references/reading_results.md`: **出力の読み方**（レポートを書く前に必ず読む）
   - `../matcha-default-extensions/references/report_templates.md`: レポートの章立て
   - `references/existing_transcriptions.md`: すでに書き起こしがある場合
+  - `references/workflow.md`: 文書を分析するのではなく、**論証をこれから組み立てる**（シミュレーションやデータ分析と mext を往復させる）よう頼まれた場合。そのときはこの手順ではなく、その手引きに従う
 - 手元にこれらがない場合（ほかの AI など）は、https://github.com/JRF-2018/mext の `skills/` を読む。
 - 引数は文書のファイル `X.md`（貼られた文章なら `X.source.md` として保存する）。出力は同じディレクトリに置き、原文は書き換えない。
 - 会話への返答もファイルも、**利用者の言語で**書く（最初の一文から）。

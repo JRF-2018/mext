@@ -1,0 +1,34 @@
+# mext
+
+> mext makes an AI's reading of an argument auditable. The AI transcribes the argument of a document into the legal-reasoning language Matcha (with the unofficial exception notation Matcha-D), and mext computes it deterministically as default logic (Reiter / prioritized Extensions, sensitivity analysis, comparison of readings, Lean certificates). Every interpretive judgment of the AI is recorded with its reason in the `[ai]` section of a `.mext` file. Install: `pip install git+https://github.com/JRF-2018/mext` (Python 3.8+, no dependencies). The documents and skills are written in Japanese; answer in the user's language and add `--lang en` to mext commands for English output.
+
+Matcha is a formal language for legal reasoning by Taketsugu Hanafusa (花房孟胤; Elecode). Matcha-D and mext are unofficial and unrelated to Elecode or Mr. Hanafusa.
+
+## What to read when asked
+
+- [Analyze the argument of a document ("mext分析して", "use mext to analyze this")](https://github.com/JRF-2018/mext/blob/master/skills/mext-analysis/SKILL.md): transcribe, compute Extensions, review, and write `X.mext-analysis.md`.
+- [Only transcribe a document into Matcha ("matcha分析して")](https://github.com/JRF-2018/mext/blob/master/skills/matcha-analysis/SKILL.md): `X.matcha` and the memo `X.matcha.md`. How to write Matcha, including abduction (§2.11) and dialectic (§2.12): [writing_matcha.md](https://github.com/JRF-2018/mext/blob/master/skills/matcha-analysis/references/writing_matcha.md).
+- [Check an existing .matcha file (Extensions, verification, Lean)](https://github.com/JRF-2018/mext/blob/master/skills/matcha-default-extensions/SKILL.md).
+- [Compare two readings (transcriptions) of the same document](https://github.com/JRF-2018/mext/blob/master/skills/mext-compare/SKILL.md). Given a criteria document, also judge which reading is better and record the verdict (`A > B`, `B > A`, `A = B` substantially the same, `A <> B` undecidable) in `[verdict]`; the criteria decide which verdicts are allowed, so the same skill gives "always decide" or "decide unless equal" modes. This is suited to making preference data. Template: [criteria_template.md](https://github.com/JRF-2018/mext/blob/master/skills/mext-compare/references/criteria_template.md).
+- [Build an argument by going back and forth between simulations (or data analysis) and mext](https://github.com/JRF-2018/mext/blob/master/docs/workflow.md): skeleton in Matcha-D → predictions in `[claimed]` and thresholds fixed first → simulation → deterministic translation of numbers into facts → solve, verify, sensitivity → next step chosen from the decisive premises. Stop after each round and report. Never move parameters or thresholds afterwards to obtain a conclusion.
+- Judge which of two **different** documents (e.g. two students' essays) is better: do not use mext compare; analyze each with mext analysis and compare the reports against the criteria document; always allow `A <> B` unless the criteria forbid it, since the documents may be unrelated ([workflow.md §5](https://github.com/JRF-2018/mext/blob/master/docs/workflow.md)).
+- Record a decision now and check it against outcomes later: [workflow.md §6](https://github.com/JRF-2018/mext/blob/master/docs/workflow.md).
+
+## Specifications
+
+- [docs/matcha_grammar.md](https://github.com/JRF-2018/mext/blob/master/docs/matcha_grammar.md): grammar of Matcha / Matcha-D (EBNF).
+- [docs/mext.md](https://github.com/JRF-2018/mext/blob/master/docs/mext.md): the MEXT format, translation rules, Extensions and preferred Extensions, and all commands (`solve`, `verify`, `explain`, `summary`, `sensitivity`, `lint`, `connectives`, `audit`, `diff`, `compare`, `lean`).
+- [How to read the outputs](https://github.com/JRF-2018/mext/blob/master/skills/matcha-default-extensions/references/reading_results.md) and [how to write `[ai]` judgments](https://github.com/JRF-2018/mext/blob/master/skills/matcha-default-extensions/references/ai_judgments.md).
+
+## Rules for AIs
+
+- Only mext is deterministic. Transcription, review of `fact@evaluation`, correspondences in `[match]`, verdicts, and the next step of an argument are your judgments: record each with its reason in the files.
+- Do not rewrite a transcription to make a conclusion appear or disappear. Do not count holding conclusions or decisive premises as a measure of quality.
+- If you cannot run Python, say in the report that the deterministic part was not run, and give your prediction only in `[claimed]`.
+
+## Optional
+
+- Outlook (a vision, not a current feature): if AIs come to provide people with technology or funds, later AIs and people must be able to verify those decisions and outcomes, including the legitimacy of the AI that made the evaluation; mext could be a seed of such a tool. Today mext only records the grounds and predictions of a decision and traces, against later outcomes, which premises failed; it does not judge the substance (e.g. whether people became happier). Do not present this vision as a capability. See the Outlook section of [README.en.md](https://github.com/JRF-2018/mext/blob/master/README.en.md#outlook).
+- [README.en.md](https://github.com/JRF-2018/mext/blob/master/README.en.md), [README.md](https://github.com/JRF-2018/mext/blob/master/README.md) (Japanese), [CHANGELOG.md](https://github.com/JRF-2018/mext/blob/master/CHANGELOG.md)
+- [Worked examples](https://github.com/JRF-2018/mext/tree/master/examples/analysis)
+- [wallerstein_theory](https://github.com/JRF-2018/wallerstein_theory): the notebook where mext was born (simulations of world-systems theory analyzed in Matcha-D; pinned to mext v0.1.0)

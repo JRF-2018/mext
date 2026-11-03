@@ -147,7 +147,7 @@ mext lint    X.mext                 # 書き起こしの粗さの検査
 mext snapshot X.mext [--tag v1]     # X.matcha と X.mext を X.v1.matcha・X.v1.mext として保存する
 mext diff    X.v1.mext X.mext [--all] [--no-sensitivity]
                                     # 二つの版の、帰結・Extension・評価・審査・依存の差
-mext compare --init A.mext B.mext [-o A.vs.B.compare]
+mext compare --init A.mext B.mext [-o A.vs.B.compare] [--criteria 基準.md]
 mext compare A.vs.B.compare [-o 出力.md]      # 読みの比較: 同じ文書の二つの書き起こしの、結論ごとの成否と依存の違い
 mext compare A.mext B.mext [-m A.vs.B.compare]
 ```
@@ -233,10 +233,14 @@ distinct "前提の文言" "前提の文言" …     ; 理由   … これらは
 @mext-compare 1
 a: A/killing.mext                 ; 比較のファイルからの相対パス
 b: B/article.mext
+criteria: criteria.md             ; 任意。判定の基準の文書
 
 [match]
 match "A の結論の文言" "B の結論の文言"   ; 理由（同じ命題か。強さや対象の違いも書く）
 match "@A の評価" "@B の評価"             ; 前提どうしも対応づけられる（同じ判断）
+
+[verdict]
+verdict A > B                     ; 理由（基準のどの項目にあたるか）。任意
 ```
 
 - 文言は `[ai]` と同じく、原子の文言、〔対象〕を除いた文言、ラベル、`#主張名`、`"@評価"` で指せる。ラベルや `#主張名` で指すと、その主張の結論どうしを比べる。
@@ -245,6 +249,8 @@ match "@A の評価" "@B の評価"             ; 前提どうしも対応づけ
 - `match "A" "B" 関係 ; 理由` の関係（任意。`同じ`・`強さ`・`報告と主張`・`対象`、英語では `same`・`strength`・`report-claim`・`target`）は、理由の頭に示し、関係ごとの数を数える。
 - 「違い」の列は、一方の読みでだけ中間の結論であること、成否の違い、preferred Extension が分かれること、補った前提・doubtful の評価・明示のない結び方に依存するのが一方だけであること、決め手の有無、独立した経路の数の違いを示す。
 - どちらの読みが正しいかは示さない。違いが書き起こしの誤りか、粒度の違いか、判断の違いか、原文の曖昧さかは、原文に照らして判断する（スキル mext-compare）。
+- **判定（`[verdict]`）**: 基準の文書（`criteria:`）に照らして、どちらの読みが優れているかを AI（または人）が一行で書く。記号は `A > B`・`B > A`・`A = B`（実質同じ）・`A <> B`（優劣は判定できない）。基準の文書（Markdown など）に `許す判定: A>B B>A A=B` の行（英語では `verdicts: …`）があれば、それ以外の判定を問題として知らせる。たとえば `A=B` を許さなければ「判定しきる」比較に、`A<>B` を許さなければ「実質同じでなければ優劣をつける」比較になる。道具が検査するのは、記号、基準が許す判定、理由の有無、判定が一つであることだけで、判定そのものはしない。出力の §6 に、基準の文書、許す判定、判定と理由、判定の問題を示す。`--init --criteria 基準.md` は、ひな形に `criteria:` の行と `[verdict]` を書く。
+- 比べられるのは、同じ文書の二つの読みだけである（`[match]` は、同じ原文の箇所を指すことを前提にする）。別々の文書（たとえば同じ課題への二つのレポート）の優劣を比べたいときは、それぞれを mext分析し、基準の文書に照らしてレポートどうしを比べる（docs/workflow.md §5）。
 
 Lean 出力は、各 Extension E について、E の導出の列（証明書）を書き出し、`decide +kernel` で `checkCert T E cert = true` を示す。`checkCert` が確かめるのは次の三つである。
 
