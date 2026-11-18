@@ -23,6 +23,7 @@ Matcha is a formal language for legal reasoning by Taketsugu Hanafusa (花房孟
 ## Rules for AIs
 
 - Only mext is deterministic. Transcription, review of `fact@evaluation`, correspondences in `[match]`, verdicts, and the next step of an argument are your judgments: record each with its reason in the files.
+- Matcha has no variables, and mext never instantiates a general norm for particular subjects. Instantiation is your responsibility: write the norm as a claim for every subject the argument needs (including subjects unfavorable to the conclusion), and list instantiated and omitted subjects in the memo's "特殊化" table. Omissions show up in no check (lint, verify, Lean, audit).
 - Do not rewrite a transcription to make a conclusion appear or disappear. Do not count holding conclusions or decisive premises as a measure of quality.
 - If you cannot run Python, say in the report that the deterministic part was not run, and give your prediction only in `[claimed]`.
 

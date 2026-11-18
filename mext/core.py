@@ -620,6 +620,13 @@ class Compiler:
             return self.aux(n.op, lits, n.line) if lits else None
         if n.kind == 'fact':
             y = self.lit('reason', n.head, n.line)
+            # 同じ文言の理由が別の論点にもあれば、デフォルトは一つにする（⊤ : y / y は同じものなので、
+            # 二つ作ると感度分析で同じ前提が二つの候補に分かれ、一つずつ外しても何も変わらない）
+            same = next((d for d in self.th.defaults.values() if d.kind == 'reason' and d.concl == [y]), None)
+            if same is not None:
+                same.note = same.note.replace(_t(' 理由（', ' reason ('),
+                                              _t(',{l} 理由（', ',{l} reason (', l=self.loc(n.line)), 1)
+                return y
             self.n_reason += 1
             self.th.add_default(Default(f'y{self.n_reason}', [], [y], [y], 'reason', n.line,
                                         _t('{l} 理由（論証の前提として受け入れる）', '{l} reason (accepted as a premise of the argument)', l=self.loc(n.line))))

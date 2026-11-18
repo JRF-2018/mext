@@ -795,6 +795,24 @@ try:
 finally:
     i18n.set_lang('ja')
 
+# --- 同じ文言の理由は一つのデフォルトにする（感度分析で同じ前提が二つの候補に分かれない）
+d = tempfile.mkdtemp()
+try:
+    shutil.copy(os.path.join(TC, 'shared_reason.matcha'), d)
+    f = os.path.join(d, 'shared_reason.mext')
+    import subprocess
+    subprocess.run([sys.executable, '-m', 'mext', 'init', os.path.join(d, 'shared_reason.matcha'), '-o', f],
+                   cwd=os.path.join(HERE, '..'), check=True, capture_output=True)
+    th = theory(f)
+    rs = [x for x in th.defaults.values() if x.kind == 'reason']
+    check('理由: 同じ文言の理由のデフォルトは一つ', len(rs) == 1, str([x.name for x in rs]))
+    res = analysis.sensitivity(th)
+    l = core.lit_from_text(th, '乙は要件を満たす〔乙〕')
+    kinds1 = {c.kind for c in res['cands'] if c.id in res['per'][l]['singles']}
+    check('理由: 共有した理由は単独の決め手になる', 'reason' in kinds1, str(kinds1))
+finally:
+    shutil.rmtree(d)
+
 # --- 文書の写し: docs/ と skills/*/references/ の写しが同じであること
 ROOT = os.path.join(HERE, '..')
 for doc, copy in (('docs/mext.md', 'skills/matcha-default-extensions/references/mext.md'),
