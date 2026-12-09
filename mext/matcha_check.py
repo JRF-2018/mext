@@ -852,12 +852,15 @@ def check_semantics(doc, diags):
                     if m == '!' and '+' in km:
                         diags.append(Dn('warning', n, _t('不成立（!）とされていますが、OR の選択肢に成立（+）があります', 'marked as failing (!), but an OR alternative is marked as holding (+)')))
     excepts = [(n.label, e) for n in doc.walk() for e in n.excepts if n.label]
-    # 相互例外の検出（PROLEG の相互例外のように複数の Extension を生む）
+    # 相互例外の検出（MEXT では優先の循環になり、両方が働く事実のもとで preferred Extension がなくなる）
     pairs = set(excepts)
     for a, b in pairs:
         if (b, a) in pairs and a < b:
             n = labels[a]
-            diags.append(Dn('info', n, _t('${a} と ${b} は互いに例外です（複数の Extension がありえます）', '${a} and ${b} are exceptions to each other (several Extensions are possible)', a=a, b=b)))
+            diags.append(Dn('warning', n, _t('${a} と ${b} は互いに例外です。MEXT では優先が循環し（{a} > {b} かつ {b} > {a}）、両方の要件がそろう事実のもとでは preferred Extension が一つもなくなります。'
+                                             '原文がどちらが勝つかを言っていないなら、どちらの !> も書かずに衝突として残し（mext conflicts の (a)）、優先は別の書き起こし（alt）で書き分けてください',
+                                             '${a} and ${b} are exceptions to each other. In MEXT the priority becomes cyclic ({a} > {b} and {b} > {a}), and under facts that satisfy both, there is no preferred Extension at all. '
+                                             'If the source does not say which side wins, write neither !> and leave it as a conflict (mext conflicts, (a)); write the priorities in alternative transcriptions (alt)', a=a, b=b)))
     return labels
 
 

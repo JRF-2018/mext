@@ -504,7 +504,7 @@ def sensitivity_md(th, res, path, full=False):
            '|---|---|---|---|---|---|---|']
     for c in res['cands']:
         rvw = core.FACT_KIND_JA2EN.get(c.review, c.review) if _en() else c.review
-        out.append(f'| {c.id} | {KIND_JA.get(c.kind, c.kind)} | {esc(str(c.label))} | {esc(c.text)} | {c.line} | {rvw} | '
+        out.append(f'| {c.id} | {KIND_JA.get(c.kind, c.kind)} | {esc(str(c.label))} | {esc(c.text)} | {c.line or ("[extra]" if c.kind in ("extra", "extra-fact") else "")} | {rvw} | '
                    + (_t('**補った**', '**supplied**') if getattr(c, 'supplied', False) else '') + ' |')
     out += ['', _t('## 結論ごとの依存', '## Dependencies of each conclusion'), '', _t('「成り立たなくなる」は、懐疑的に成り立つ結論では、すべての preferred Extension には入らなくなること（一部の Extension に残る場合は'
                  '〔一部の Extension には残る〕と印を付ける）。一部の Extension でだけ成り立つ結論では、どの preferred Extension にも入らなくなること。',
@@ -873,8 +873,12 @@ def trial_files(path, text):
 def short(c, n=36):
     """候補の短い表示: 評価は「@評価」の部分だけ"""
     t = c.text.rsplit('@', 1)[1] if c.kind.startswith('eval') and '@' in c.text else c.text
+    if c.kind == 'extra':
+        t = f'{c.label} → {t}'           # [extra] のデフォルトは名前で示す（結論の文言だけだと、その要件を補ったように見える）
     t = t if len(t) <= n else t[:n - 1] + '…'
     t = q(t)
+    if c.kind == 'extra':
+        t = '[extra]' + (' ' if _en() else '') + t
     mark = _t('〔doubtful〕', ' [doubtful]') if c.review == 'doubtful' else (_t('〔未審査〕', ' [unreviewed]') if c.kind.startswith('eval') and not c.review else '')
     if getattr(c, 'supplied', False):
         mark += _t('〔補った前提〕', ' [supplied]')
@@ -1052,7 +1056,12 @@ def summary_md(th, mf, path):
         if idx:
             t = th.lit_text(l)
             t = shlex.quote(t) if re.search(r'["$`\\!]', t) else f'"{t}"'
-            cmds.append(f'python3 -m mext explain {os.path.basename(path)} E{idx[0]} {t}')
+            scn = getattr(th, 'scenario_sc', None)
+            opt = ''
+            if scn:
+                nm = scn['name']
+                opt = ' --scenario ' + (shlex.quote(nm) if re.search(r'["$`\\!\s]', nm) else nm)
+            cmds.append(f'python3 -m mext explain {os.path.basename(path)}{opt} E{idx[0]} {t}')
     if cmds:
         out += ['', _t('## 導出をたどる', '## Tracing derivations'), '', '```'] + cmds + ['```']
     if res.get('concerns'):
@@ -1133,6 +1142,7 @@ LINT_NAMES = _L({'同語反復の評価': ('同語反復の評価', 'tautologica
                  '原文に見当たらない引用': ('原文に見当たらない引用', 'quotations not found in the source'),
                  '対象の違う同じ結論': ('対象の違う同じ結論', 'same conclusion with different targets'),
                  '事実の矛盾': ('事実の矛盾', 'contradictory facts'), '効いていない判断': ('効いていない判断', 'ineffective judgment'),
+                 '循環した定義': ('循環した定義', 'circular definition'), '優先の循環': ('優先の循環', 'cyclic priority'),
                  '構文': ('構文', 'syntax')})
 
 
@@ -1143,9 +1153,10 @@ def lint(th, mf, exts=None, pref=None):
 
     def at(f, line):
         return f'L{line}' if loc else f'{os.path.basename(f)}:L{line}'
-    # [extra] の事実・規則・デフォルトが結論として与えるリテラル（そうした要件は「立証の手段のない要件」に数えない）
-    extra_lits = {abs(c) for d in th.defaults.values() if d.kind == 'extra' for c in d.concl}
-    extra_lits |= {abs(r.head) for r in th.rules if r.line == 0}
+    # [extra] の事実が定める要件と、[extra] の規則・デフォルトが（肯定で）導く要件は「立証の手段のない要件」に数えない。
+    # 否定だけを導く規則（「A なら B でない」のような事実どうしの制約）は、要件を立証する手段にならないので数えない
+    extra_lits = {c for d in th.defaults.values() if d.kind == 'extra' for c in d.concl if c > 0}
+    extra_lits |= {r.head for r in th.rules if r.line == 0 and r.head > 0}
     extra_lits |= {abs(l) for l in th.W if th.by_id[abs(l)].kind != 'fact'}
 
     def by_extra(n):
@@ -1335,6 +1346,19 @@ def lint(th, mf, exts=None, pref=None):
                        '{x} only support each other and cannot be derived from any other fact or requirement. They never hold under any facts, and '
                        'claims requiring them silently fail. Break the cycle of paraphrases (%definitions), requirement trees or claim chains '
                        '($labels) and connect one of them to a fact or another requirement', x=join(q(n) for n in names[:5]))))
+    # 優先の循環（互いの !> など）: 両方が働く事実のもとで preferred Extension がなくなる
+    from . import scenarios as _sc
+    cyc = _sc.priority_cycles(th)
+    if cyc:
+        lines = sorted({th.defaults[x].line for p in cyc for x in p if th.defaults[x].line})
+        out.append((W, join(at(th.files[0], x) if loc else str(x) for x in lines[:6]) or '[priority]', '優先の循環',
+                    _t('優先が循環している（{p}）。互いに !> を書くとこうなる。両方の主張が働く事実のもとでは、どの Extension も優先を尊重して生成できず、'
+                       'preferred Extension が一つもなくなる（mext conflicts の (a\'\')、mext scenarios の「preferred なし」）。'
+                       '原文がどちらが勝つかを言っていないなら、どちらの !> も書かずに衝突として残し、優先は別の書き起こし（alt）で書き分ける',
+                       'the priority is cyclic ({p}); this happens when two claims are exceptions to each other with !>. Under facts where both claims '
+                       'apply, no Extension can be generated respecting the priority, so there is no preferred Extension (mext conflicts (a\'\'), '
+                       '“no preferred” in mext scenarios). If the source does not say which side wins, write neither !> and leave it as a conflict; '
+                       'write the priorities in alternative transcriptions (alt)', p=', '.join(f'{a} > {b}' for a, b in cyc))))
     for e in mf.errs:
         out.append((W, '[ai]', '効いていない判断', e))
     return out

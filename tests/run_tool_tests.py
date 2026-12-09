@@ -546,7 +546,7 @@ check('lean: 出力の既定は証明書による検査', 'Mext.checkCert T E1 E
 th = theory(os.path.join(EX, 'tweety.mext'))
 exts, pref, _ = core.solve(th)
 st = core.scope_text(th, core.scope(th, exts, pref))
-check('scope: 否定が成り立つ最終的な結論を数える', '成り立つもの 1 個、否定が成り立つもの 1 個' in st, st)
+check('scope: 否定が成り立つ最終的な結論を数える', '成り立つもの 1 個、否定の側が成り立つもの 1 個' in st, st)
 
 # --- 不成立の主張（!#）と論点
 d = tempfile.mkdtemp()
@@ -993,5 +993,59 @@ check('conflicts: --size auto と、結論ごとの探索の表', _res['auto'] a
       and '結論ごとの探索' in _scn.conflicts_md(_tho, _res, 'x.mext'), str(_res['per']))
 _res2 = _scn.conflicts(_tho, maxsize=1)
 check('conflicts: 上限を超えて一組も調べていない結論を「調べていない」と示す', '**調べていない**' in _scn.conflicts_md(_tho, _res2, 'x.mext'))
+# 0.9.3: 互いの !> による優先の循環（preferred Extension がない）
+_MX = os.path.join(TC, 'mutual_exc.mext')
+_mfx = core.MextFile(_MX).load()
+_thx, _ = core.build(_mfx)
+_rx = _scn.run(_thx, _mfx)
+check('scenarios: preferred がないシナリオは期待を評価せず ✗、「preferred なし」と示す',
+      _rx[0]['nopref'] and _rx[0]['expects'][0][3] == 'nopref' and not _rx[0]['expects'][0][4] and not _rx[1]['nopref']
+      and 'preferred なし' in _scn.scenarios_md(_thx, _mfx, _rx, _MX))
+_resx = _scn.conflicts(_thx)
+_mdx = _scn.conflicts_md(_thx, _resx, _MX)
+check('conflicts: preferred がない事実の組を (a\'\') に出し、優先の循環を示す',
+      len(_resx['nopref']) == 1 and _resx['cycles'] == [('乙', '甲'), ('甲', '乙')] and "(a'')" in _mdx and '甲 > 乙' in _mdx, _mdx[-1500:])
+check('lint: 優先の循環を警告する', any(x[2] == '優先の循環' for x in analysis.lint(_thx, _mfx)))
+_dx = matcha_check.check_text(open(os.path.join(TC, 'mutual_exc.matcha'), encoding='utf-8').read())[1]
+check('構文チェッカ: 互いの !> を、優先の循環として警告する', any(d.level == 'warning' and '優先が循環' in d.msg for d in _dx), str([d.msg for d in _dx]))
+check('init --norms-only: ヘッダに options: norms-only を書く', 'norms-only' in _mfx.options)
+# 0.9.3: [extra] の規則が否定だけを導く要件は、conflicts の候補に残す。両立しない候補の組は飛ばす
+with tempfile.TemporaryDirectory() as _d:
+    for _f in ('mutual_exc.matcha', 'mutual_exc.mext'):
+        shutil.copy(os.path.join(TC, _f), _d)
+    _p = os.path.join(_d, 'mutual_exc.mext')
+    _txt = open(_p, encoding='utf-8').read()
+    _txt = _txt.replace('[extra]\n', '[extra]\nrule "本人が保証している" -> -"乙／「適格融資である」"\n', 1)
+    open(_p, 'w', encoding='utf-8').write(_txt)
+    _mfr = core.MextFile(_p).load()
+    _thr, _ = core.build(_mfr)
+    _lr = _thr.labels  # noqa
+    _r_req = core.lit_from_text(_thr, '乙／「適格融資である」')
+    check('conflicts: [extra] の規則が否定だけを導く要件も候補に残す', _r_req in _scn.open_leaves(_thr), str(_scn.open_leaves(_thr)))
+    _resr = _scn.conflicts(_thr)
+    check('conflicts: 候補の事実どうしが規則のもとで両立しない組は飛ばし、(a\') に出さない', not _resr['strict'], str(_resr['strict']))
+# 0.9.3: summary --scenario の explain の案内に --scenario を付ける。範囲の行に「分かれるもの」を数える
+with tempfile.TemporaryDirectory() as _d:
+    for _f in ('mutual_exc.matcha', 'mutual_exc.mext'):
+        shutil.copy(os.path.join(TC, _f), _d)
+    _p = os.path.join(_d, 'mutual_exc.mext')
+    _txt = open(_p, encoding='utf-8').read().replace(' !> $乙', '').replace(' !> $甲', '')
+    open(os.path.join(_d, 'mutual_exc.matcha'), 'w', encoding='utf-8').write(
+        open(os.path.join(TC, 'mutual_exc.matcha'), encoding='utf-8').read().replace(' !> $乙', '').replace(' !> $甲', ''))
+    _mfs2, _ths2, _ = analysis.load(_p, '両方')
+    _sm = analysis.summary_md(_ths2, _mfs2, _p)
+    check('summary --scenario: explain の案内に --scenario を付ける', "explain mutual_exc.mext --scenario 両方 E" in _sm, _sm[-600:])
+    check('summary: 範囲の行に preferred Extension によって分かれるものを数える', '分かれるもの 2 個' in _sm, _sm[:900])
+# 0.9.3: [extra] のデフォルトは、感度分析で名前と [extra] で示す
+with tempfile.TemporaryDirectory() as _d:
+    for _f in ('mutual_exc.matcha', 'mutual_exc.mext'):
+        shutil.copy(os.path.join(TC, _f), _d)
+    _p = os.path.join(_d, 'mutual_exc.mext')
+    _txt = open(_p, encoding='utf-8').read().replace('[extra]\n', '[extra]\ndefault 補い: "本件金額" : "甲／「損失から保護されている」" / "甲／「損失から保護されている」"\n', 1)
+    open(_p, 'w', encoding='utf-8').write(_txt)
+    _mfd, _thd, _ = analysis.load(_p)
+    _cd = [c for c in analysis.candidates(_thd) if c.kind == 'extra']
+    check('sensitivity: [extra] のデフォルトを名前と [extra] で示す', len(_cd) == 1 and '[extra]' in analysis.short(_cd[0]) and '補い' in analysis.short(_cd[0]),
+          str([analysis.short(c) for c in _cd]))
 print(f'失敗 {fail} 件')
 sys.exit(1 if fail else 0)

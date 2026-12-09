@@ -1083,6 +1083,9 @@ def scope(th, exts, pref):
             'finals': finals, 'finals_hold': [l for l in finals if sk and l in sk],
             # 結論の否定の側が成り立つもの（summary の表では否定の側を「成り立つ」と示す）
             'finals_neg': [l for l in finals if sk and -l in sk],
+            # どの preferred Extension にも共通しないが、一部には入るもの（結論か否定の一方が分かれる）
+            'finals_split': [l for l in finals if not (sk and (l in sk or -l in sk))
+                             and any(p and E != INCONSISTENT and (l in E or -l in E) for E, p in zip(exts, pref))],
             'unopposed': [l for l in finals if not opposed(th, l)]}
 
 
@@ -1110,10 +1113,13 @@ def scope_text(th, sc):
                 '{n} premises supplied by the transcriber ([ai] supplied; not in the source). ', n=sc["supplied"])
     if sc['finals']:
         neg = len(sc.get('finals_neg', []))
-        t += _t('最終的な結論 {n} 個のうち、成り立つもの {h} 個{g}、理論の中に対立する命題（否定）がないもの {u} 個',
-                'Of {n} final conclusions, {h} hold{g} and {u} have no opposing proposition (negation) in the theory',
+        spl = len(sc.get('finals_split', []))
+        t += _t('最終的な結論 {n} 個のうち、成り立つもの {h} 個{g}{s}、理論の中に対立する命題（否定）がないもの {u} 個',
+                'Of {n} final conclusions, {h} hold{g}{s} and {u} have no opposing proposition (negation) in the theory',
                 n=len(sc["finals"]), h=len(sc["finals_hold"]), u=len(sc["unopposed"]),
-                g=_t('、否定が成り立つもの {k} 個', ', the negations of {k} hold,', k=neg) if neg else '')
+                g=_t('、否定の側が成り立つもの {k} 個（summary の表では否定の側を「成り立つ」と示す）',
+                     ', the negations of {k} hold (the summary table shows the negated side as holding),', k=neg) if neg else '',
+                s=_t('、preferred Extension によって分かれるもの {k} 個', ', {k} split between preferred Extensions,', k=spl) if spl else '')
         if sc['unopposed']:
             t += _t('（これらは、反対の根拠に勝ったのではなく、反対の根拠が書かれていないだけである）',
                     ' (these did not defeat any counter-argument; no counter-argument was written)')
@@ -1407,6 +1413,8 @@ def cmd_init(args):
     rels = [os.path.relpath(os.path.abspath(x), os.path.dirname(os.path.abspath(out))) for x in files]
     with open(out, 'w', encoding='utf-8') as f:
         head = '@mext 1\n' + ''.join(f'theory: {rel}\n' for rel in rels)
+        if getattr(args, 'norms_only', False):
+            head += 'options: norms-only   ; ' + _t('規範だけの書き起こし（事例の事実は [scenario] で与える）', 'norms-only transcription (case facts are given in [scenario])') + '\n'
         if _en():
             f.write(head +
                     '; MEXT: Matcha EXTension notation. See docs/mext.md of mext (references/mext.md in the skill).\n\n'
@@ -2079,6 +2087,8 @@ def main(argv=None):
     p.add_argument('-o', '--output')
     p.add_argument('--solve', action='store_true', help='Extension も計算する / also compute Extensions')
     p.add_argument('--no-review', action='store_true')
+    p.add_argument('--norms-only', action='store_true',
+                   help='options: norms-only を書く（規範だけの書き起こし。事例は [scenario] で与える） / write options: norms-only (norms only; cases go in [scenario])')
     p = sub.add_parser('solve')
     p.add_argument('file')
     p.add_argument('--no-review', action='store_true', help='[ai] の review を無視する / ignore [ai] reviews (the theory as written)')

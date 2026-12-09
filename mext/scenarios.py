@@ -116,9 +116,9 @@ def lit_status(l, sk, cr):
 
 
 STATUS_JA = {'holds': '成り立つ', 'neg': '否定が成り立つ', 'split': '分かれる', 'none': '成り立たない', 'absent': '（理論にない）',
-             'inconsistent': '矛盾'}
+             'inconsistent': '矛盾', 'nopref': '評価できない（preferred Extension なし）'}
 STATUS_EN = {'holds': 'holds', 'neg': 'negation holds', 'split': 'split', 'none': 'does not hold', 'absent': '(not in the theory)',
-             'inconsistent': 'inconsistent'}
+             'inconsistent': 'inconsistent', 'nopref': 'not evaluated (no preferred Extension)'}
 
 
 def st_text(s):
@@ -145,6 +145,36 @@ def expect_cell(th, mark, l, written):
     return shown
 
 
+def priority_cycles(th):
+    """優先の循環に入るデフォルトの組 [(a, b)]（a > b がともに循環の上にある、[priority] の対）"""
+    names = list(th.defaults)
+    hi = core.priority_closure(th.priority, names)
+    cyc = {n for n in names if n in hi[n]}
+    return sorted((a, b) for a, b in th.priority if a in cyc and b in cyc and a in hi[b] and b in hi[a])
+
+
+def cycle_text(th):
+    cy = priority_cycles(th)
+    if not cy:
+        return ''
+    return _t('優先が循環している（{p}。互いに !> を書いたときなど）。', 'The priority is cyclic ({p}; e.g. two claims written as exceptions to each other with !>). ',
+              p=', '.join(f'{a} > {b}' for a, b in cy))
+
+
+def no_preferred(th, exts, pref):
+    """Extension はあるのに preferred Extension が一つもない（優先の循環などで）"""
+    return bool(th.priority) and bool(exts) and not any(p for E, p in zip(exts, pref) if E != INCONSISTENT)
+
+
+def special_state(bad, nopref):
+    return 'inconsistent' if bad else ('nopref' if nopref else None)
+
+
+def row_status(l, r):
+    sp = special_state(r['inconsistent'], r.get('nopref'))
+    return sp or lit_status(l, r['sk'], r['cr'])
+
+
 def run(th, mf, lenient=False):
     """シナリオごとに {sc, errs, notes, th, exts, pref, sk, cr, expects, inconsistent}"""
     out = []
@@ -153,12 +183,14 @@ def run(th, mf, lenient=False):
         t, expects = apply(th, sc, errs, lenient, notes)
         exts, pref, sk, cr = solve_status(t)
         bad = bool(core.w_conflicts(t))
+        nopref = (not bad) and no_preferred(t, exts, pref)
+        sp = special_state(bad, nopref)
         res = []
         for mark, l, i, written in expects:
-            st = 'inconsistent' if bad else lit_status(l, sk, cr)
-            res.append((mark, l, i, st, (not bad) and expect_ok(mark, st), written))
+            st = sp or lit_status(l, sk, cr)
+            res.append((mark, l, i, st, (not sp) and expect_ok(mark, st), written))
         out.append({'sc': sc, 'errs': errs, 'notes': notes, 'th': t, 'exts': exts, 'pref': pref, 'sk': sk, 'cr': cr,
-                    'expects': res, 'inconsistent': bad})
+                    'expects': res, 'inconsistent': bad, 'nopref': nopref})
     return out
 
 
@@ -189,6 +221,8 @@ def scenarios_md(th, mf, rows, path):
         ext = f'{len(r["exts"])}' + (_t('（preferred {k}）', ' ({k} preferred)', k=np_) if r['th'].priority else '')
         if r['inconsistent']:
             ext += _t('・W が矛盾', ', W inconsistent')
+        elif r['nopref']:
+            ext += _t('・**preferred なし**', ', **no preferred**')
         L.append(f'| {esc(r["sc"]["name"])} | {len(scenario_facts(th, r["th"]))} | {ext} | {ok}/{n} | {res} |')
     L.append('')
     for r in rows:
@@ -197,6 +231,12 @@ def scenarios_md(th, mf, rows, path):
             L.append(_t('- **誤り**: {e}', '- **error**: {e}', e=e))
         if r['inconsistent']:
             L.append('- ' + core.w_conflict_text(r['th']))
+        if r['nopref']:
+            L.append(_t('- **preferred Extension がない**（Extension {n} 個のどれも優先を尊重して生成できない）。{c}'
+                        '空の集合の上では何でも「成り立つ」ことになるので、期待は評価せずに ✗ とした',
+                        '- **no preferred Extension** (none of the {n} Extensions can be generated respecting the priority). {c}'
+                        'Over an empty set anything would “hold”, so the expectations were not evaluated and are marked ✗',
+                        n=len(r['exts']), c=cycle_text(r['th'])))
         added = [l for l in r['th'].W if l not in th.W]
         dropped = [l for l in th.W if l not in r['th'].W]
         if added:
@@ -212,7 +252,7 @@ def scenarios_md(th, mf, rows, path):
         if finals:
             L.append('')
             L.append(_t('最終的な結論: ', 'Final conclusions: ') + join(
-                f'{q(th.lit_text(l))} {st_text("inconsistent" if r["inconsistent"] else lit_status(l, r["sk"], r["cr"]))}' for l in finals))
+                f'{q(th.lit_text(l))} {st_text(row_status(l, r))}' for l in finals))
         L.append('')
     return '\n'.join(L)
 
@@ -224,10 +264,10 @@ def atom_keys(th):
     return {a.id: ('$' + lab[a.id] if a.id in lab else a.text) for a in th.atoms.values()}
 
 
-def by_key(th, sk, cr, bad):
-    """鍵 -> 状態（二つの書き起こしを突き合わせるため。主張と結論だけ）"""
+def by_key(th, sk, cr, sp):
+    """鍵 -> 状態（二つの書き起こしを突き合わせるため。主張と結論だけ）。sp は行全体の状態（矛盾・preferred なし）か None"""
     keys = atom_keys(th)
-    return {keys[a.id]: ('inconsistent' if bad else lit_status(a.id, sk, cr))
+    return {keys[a.id]: (sp or lit_status(a.id, sk, cr))
             for a in th.atoms.values() if a.kind in ('concl', 'claim')}
 
 
@@ -283,13 +323,13 @@ def against_md(th, mf, rows, oth, omf, orows_map, path, opath):
                 L.append(f'- {expect_cell(th, mark, l, written)}: ' + _t('旧い理論に対応する原子がない（変化に数えない）→ {s}',
                                                                         'no matching atom in the old theory (not counted as a change) → {s}', s=st_text(st)))
                 continue
-            ost = 'inconsistent' if o['inconsistent'] else lit_status(ol, o['sk'], o['cr'])
+            ost = row_status(ol, o)
             if ost != st:
                 exp_changed = True
             mk = '' if ost == st else ' **←**'
             L.append(f'- {expect_cell(th, mark, l, written)}: {st_text(ost)} → {st_text(st)}{mk}')
-        a = by_key(oth, o['sk'], o['cr'], o['inconsistent'])
-        b = by_key(th, r['sk'], r['cr'], r['inconsistent'])
+        a = by_key(oth, o['sk'], o['cr'], special_state(o['inconsistent'], o['nopref']))
+        b = by_key(th, r['sk'], r['cr'], special_state(r['inconsistent'], r['nopref']))
         diffs = [(t, a[t], b[t]) for t in sorted(set(a) & set(b)) if a[t] != b[t]]
         only_new.update(t for t in b if t not in a and b[t] != 'none')
         only_old.update(t for t in a if t not in b and a[t] != 'none')
@@ -348,8 +388,11 @@ def cmd_scenarios(args):
 # 衝突しうる事実の組の探索
 # ---------------------------------------------------------------------------
 def open_leaves(th):
-    """立証の手段のない要件など、規則・デフォルトで導かれず、W にもない原子（事実を開いたときの候補）"""
-    heads = {abs(r.head) for r in th.rules} | {abs(c) for d in th.defaults.values() for c in d.concl}
+    """立証の手段のない要件など、規則・デフォルトで（肯定では）導かれず、W にもない原子（事実を開いたときの候補）。
+    [extra] の規則・デフォルトが否定だけを導く原子（「A なら B でない」のような、事実どうしの制約）は、肯定を導くものがなければ候補に残す"""
+    heads = {(r.head if r.line == 0 else abs(r.head)) for r in th.rules}
+    heads |= {(c if d.kind == 'extra' else abs(c)) for d in th.defaults.values() for c in d.concl}
+    heads = {h for h in heads if h > 0}
     used = {abs(b) for r in th.rules for b in r.body} | {abs(p) for d in th.defaults.values() for p in d.pre}
     W = {abs(l) for l in th.W}
     return [a.id for a in sorted(th.atoms.values(), key=lambda a: a.id)
@@ -468,6 +511,8 @@ def classify(t, a):
     use = [E for E, p in zip(exts, pref) if p and E != INCONSISTENT]
     pos = any(a in E for E in use)
     neg = any(-a in E for E in use)
+    if not use and no_preferred(t, exts, pref) and any(a in E for E in exts) and any(-a in E for E in exts):
+        return 'nopref', exts, pref
     if pos and neg:
         return 'unresolved', exts, pref
     if a in sk:
@@ -507,7 +552,7 @@ def conflicts(th, maxsize='auto', limit=200, keep_facts=False, kinds=('concl',))
         maxsize = min(max(need, AUTO_MIN), AUTO_MAX)
     maxsize = int(maxsize)
     res = {'cands': cands, 'maxsize': maxsize, 'auto': auto, 'capped': capped, 'sup': sup, 'fixed': fixed, 'keep_facts': keep_facts,
-           'unresolved': [], 'checked_deciders': 0, 'strict': [], 'resolved': [], 'dead': [], 'idle_prio': [], 'checked': 0, 'truncated': False,
+           'unresolved': [], 'nopref': [], 'impossible': 0, 'cycles': priority_cycles(th), 'checked_deciders': 0, 'strict': [], 'resolved': [], 'dead': [], 'idle_prio': [], 'checked': 0, 'truncated': False,
            'per': {}}
     # (a) 結論とその否定をともに導きうる、無矛盾な事実の組。小さい組から、結論をまたいで順に調べる（上限で打ち切っても、結論ごとに偏らない）
     jobs = []
@@ -517,6 +562,7 @@ def conflicts(th, maxsize='auto', limit=200, keep_facts=False, kinds=('concl',))
                          'over': any(len(u) > maxsize for u in sets), 'kinds': set()}
         jobs += [(a, u) for u in ok]
     jobs.sort(key=lambda x: (len(x[1]), x[0], sorted(x[1])))
+    candset = set(cands) | {abs(l) for l in fixed}
     found = {}
     for a, u in jobs:
         if res['checked'] >= limit:
@@ -546,9 +592,20 @@ def conflicts(th, maxsize='auto', limit=200, keep_facts=False, kinds=('concl',))
             else:
                 deciders = None
             res['unresolved'].append((a, u, exts, pref, t, deciders))
+        elif kind == 'nopref':
+            found.setdefault(a, []).append(u)
+            res['nopref'].append((a, u, exts, t))
         elif kind == 'strict':
             found.setdefault(a, []).append(u)
-            res['strict'].append((a, u, core.w_conflicts(t)))
+            wc = core.w_conflicts(t)
+            if any(abs(l) in candset for l, _ in wc):
+                # 候補の事実どうしが（[extra] の規則・neg などで）両立しない組。ありえない事実の組なので、所見にしない
+                res['impossible'] += 1
+                if not any(x[0] == a for x in res['strict']):
+                    res['per'][a]['kinds'].discard('strict')
+                res['per'][a]['kinds'].add('impossible')
+            else:
+                res['strict'].append((a, u, wc))
         elif kind in ('pos', 'neg'):
             res['resolved'].append((a, u, kind))
     # (b) 働きえない主張（空の条件）: 正当化を無視すれば導けるが、無矛盾な事実の組では導けない
@@ -608,6 +665,9 @@ def conflicts_md(th, res, path):
                      lo=AUTO_MIN, hi=AUTO_MAX) if res.get('auto') else ''))
     L.append(_t('- Extension を計算して確かめた組: {c}{t}', '- sets checked by computing Extensions: {c}{t}', c=res['checked'],
                 t=_t('（上限に達して打ち切った。--limit で増やせる）', ' (stopped at the limit; raise it with --limit)') if res['truncated'] else ''))
+    if res.get('impossible'):
+        L.append(_t('- 候補の事実どうしが規則（[extra] の規則、neg など）のもとで両立しないので飛ばした組: {n}',
+                    '- sets skipped because their candidate facts are incompatible under the rules ([extra] rules, neg, etc.): {n}', n=res['impossible']))
     if res.get('checked_deciders'):
         L.append(_t('- 決め手になる候補を調べるために計算した組: {n}', '- sets computed to find deciding candidates: {n}', n=res['checked_deciders']))
     if res['capped']:
@@ -626,7 +686,8 @@ def conflicts_md(th, res, path):
         L.append('|---|---|---|---|')
         names = {'unresolved': _t('解消されない衝突', 'unresolved'), 'pos': _t('成り立つ側で解消', 'resolved for it'),
                  'neg': _t('否定の側で解消', 'resolved against it'), 'strict': _t('確定規則で矛盾', 'strict contradiction'),
-                 'other': _t('どちらも出ない', 'neither')}
+                 'other': _t('どちらも出ない', 'neither'), 'nopref': _t('preferred Extension なし', 'no preferred Extension'),
+                 'impossible': _t('両立しない事実の組（飛ばした）', 'incompatible facts (skipped)')}
         for a, p in sorted(res['per'].items(), key=lambda x: (x[1]['checked'] > 0, x[0])):
             if p['checked'] == 0:
                 r = _t('**調べていない**', '**not checked**') + (_t('（上限 {m} を超える）', ' (exceeds the limit {m})', m=res['maxsize'])
@@ -672,8 +733,37 @@ def conflicts_md(th, res, path):
                     + (_t(' ほか {n} 個', ' and {n} more', n=len(deciders) - 8) if len(deciders) > 8 else '')
             L.append(f'| {esc(th.by_id[a].text)} | {esc(fset(th, u))} | {esc(op)} | {esc(" / ".join(gen))} |')
     else:
-        L.append(_t('範囲内には見つからなかった。', 'None found within the range.'))
+        L.append(_t('範囲内には見つからなかった。', 'None found within the range.')
+                 + (_t('（preferred Extension がなくなる組は (a\'\') に示す）', ' (sets that leave no preferred Extension are in (a\'\'))') if res['nopref'] else ''))
     L.append('')
+    if res['nopref'] or res['cycles']:
+        L.append(_t('## (a\'\') preferred Extension のない事実の組（優先の循環）\n',
+                    '## (a\'\') Sets of facts with no preferred Extension (cyclic priority)\n'))
+        if res['cycles']:
+            L.append(_t('優先が循環している: {p}。互いに !> を書くと、こうなる。結論とその否定が別々の Extension に入るのに、'
+                        'どの Extension も優先を尊重して生成できず、preferred Extension が一つもなくなる。'
+                        '規範が互いに相手を退けると言っている（矛盾した命令）形であり、(a) と同じく原文に照らして三つに分ける。'
+                        '原文がどちらが勝つかを言っていないなら、どちらの !> も書かずに (a) の衝突として残し、優先は別の書き起こし（alt）で書き分ける。\n',
+                        'The priority is cyclic: {p}. This happens when two claims are written as exceptions to each other with !>. A conclusion and '
+                        'its negation fall into different Extensions, but none of them can be generated respecting the priority, so there is no '
+                        'preferred Extension at all. It is the form of norms that each override the other (contradictory orders); sort it against '
+                        'the source as in (a). If the source does not say which side wins, write neither !> so that it remains an (a) conflict, and '
+                        'write the priorities in alternative transcriptions (alt).\n',
+                        p=', '.join(f'{a} > {b}' for a, b in res['cycles'])))
+        if res['nopref']:
+            L.append(_t('| 結論 | 事実の組 | Extension |', '| conclusion | set of facts | Extensions |'))
+            L.append('|---|---|---|')
+            for a, u, exts, t in res['nopref']:
+                gen = []
+                for E in exts:
+                    if E != INCONSISTENT and (a in E or -a in E):
+                        g = [n for n in core.generating(t, E) if t.defaults[n].kind in ('claim', 'extra', 'eval')]
+                        gen.append(('+' if a in E else '¬') + ('(' + ', '.join(g) + ')' if g else ''))
+                L.append(f'| {esc(th.by_id[a].text)} | {esc(fset(th, u))} | {esc(" / ".join(gen))} |')
+        else:
+            L.append(_t('範囲内には、preferred Extension がなくなる事実の組は見つからなかった。',
+                        'Within the range, no set of facts leaves no preferred Extension.'))
+        L.append('')
     if res['strict']:
         L.append(_t('## (a\') 確定規則だけで矛盾する事実の組\n', '## (a\') Sets of facts contradictory under the strict rules alone\n'))
         L.append(_t('この組では W と確定規則だけで結論とその否定が導け、理論全体が矛盾する（評価のないあてはめや [extra] の規則が衝突している）。\n',
