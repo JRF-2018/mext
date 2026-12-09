@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """分析コマンド（sensitivity / lint / diff / snapshot）の回帰テスト"""
-import os, sys, shutil, tempfile, io, contextlib
+import os, sys, shutil, tempfile, io, contextlib, copy as _copy
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..'))
 from mext import core, analysis
@@ -879,7 +879,20 @@ _amd = _scn.against_md(_th, _mf, _rows, _oth, _omf, _orows, 'new.mext', 'old.mex
 check('scenarios --against: 帰結が変わるシナリオ（判例の抗弁だけの事例）を示す',
       '帰結が変わったシナリオ: 1 / 5' in _amd and '`-"甲は本件賃貸借を解除できる〔本件賃貸借〕"` と読んだ）: 成り立つ → 否定が成り立つ **←**' in _amd, _amd[:1500])
 check('scenarios --against: 旧い理論にない文言の drop は注にとどめ、新しい主張は一度だけ示す',
-      '旧い理論にない文言は飛ばした' in _amd and _amd.count('新だけ: 「#非背信性') == 1)
+      '旧い理論にない文言は飛ばした' in _amd and _amd.count('新だけ: 「$非背信性') == 1)
+check('scenarios --against: 条番号（^根拠）が変わっても、ラベルで主張を対応づける',
+      '旧だけ' not in _amd and '`!"無断転貸解除"`' in _amd and '旧い理論に対応する原子がない' not in _amd, _amd[-1500:])
+_sc = {'name': '新設の事実', 'line': 0, 'head': '', 'lines': [(1, 'drop "甲は転貸を口頭で承諾した"'), (2, 'fact "丙は乙の同居の親族で使用状況は従前と変わらない"'),
+                                                       (3, 'expect -"甲は本件賃貸借を解除できる"'), (4, 'expect "非背信性"')]}
+_mf3 = _copy.copy(_mf); _mf3.scenarios = [_sc]
+_rows3 = _scn.run(_th, _mf3)
+_omf3 = _copy.copy(_omf); _omf3.scenarios = [_sc]
+_orows3 = {r['sc']['name']: r for r in _scn.run(_oth, _omf3, lenient=True)}
+_amd3 = _scn.against_md(_th, _mf3, _rows3, _oth, _omf3, _orows3, 'new.mext', 'old.mext')
+check('scenarios --against: 旧い理論にない文言の fact は、旧い理論では効かない事実として飛ばして比べる',
+      '旧い理論にはかけられない' not in _amd3 and '成り立つ → 否定が成り立つ **←**' in _amd3, _amd3)
+check('scenarios --against: 旧い理論にない原子の期待は、変化に数えない',
+      '旧い理論に対応する原子がない（変化に数えない）' in _amd3 and '帰結が変わったシナリオ: 1 / 1' in _amd3, _amd3)
 
 # --- 衝突の探索（conflicts）
 _th = theory(os.path.join(TC, 'open_norms.mext'))
@@ -929,5 +942,56 @@ _, _dg, _ = _mc.check_text('#前 <= 本件: (\n    「要件」 <= 事実A\n) >>
 check('matcha_check: $ラベル@評価 のエラーに ($ラベル)@評価 の書き方を添える', any('($ラベル)@評価' in str(d) for d in _dg), str([str(d) for d in _dg]))
 _, _dg, _ = _mc.check_text('#前 <= 本件: (\n    「要件」 <= 事実A\n) >> 前の結論 as 前\n#後 <= 本件: (\n    「受ける」 <= ($前)@重い評価\n) >> 後の結論 as 後\n')
 check('matcha_check: ($ラベル)@評価 は通る', not [d for d in _dg if d.level == 'error'], str([str(d) for d in _dg]))
+# --- 0.9.2: 条文の記事（個人情報保護法 27 条）からの直し
+# 規範だけの書き起こし（options: norms-only）では、立証の手段のない要件を警告にしない
+with tempfile.TemporaryDirectory() as _d:
+    for _f in ('open_norms.matcha', 'open_norms.mext'):
+        shutil.copy(os.path.join(TC, _f), _d)
+    _p = os.path.join(_d, 'open_norms.mext')
+    _mfn = core.MextFile(_p).load()
+    _thn, _ = core.build(_mfn)
+    _w0 = [x for x in analysis.lint(_thn, _mfn) if x[2] == '立証の手段のない要件']
+    _txt = open(_p, encoding='utf-8').read().replace('@mext 1\n', '@mext 1\noptions: norms-only\n', 1)
+    open(_p, 'w', encoding='utf-8').write(_txt)
+    _mfn = core.MextFile(_p).load()
+    _thn, _ = core.build(_mfn)
+    _w1 = [x for x in analysis.lint(_thn, _mfn) if x[2] == '立証の手段のない要件']
+    check('lint: options: norms-only では、立証の手段のない要件を一行の情報にまとめる',
+          len(_w0) >= 4 and all(x[0] == '警告' for x in _w0) and len(_w1) == 1 and _w1[0][0] == '情報', str((_w0, _w1)))
+    with contextlib.redirect_stdout(io.StringIO()):
+        core.main(['solve', _p, '--no-review'])
+    check('solve --no-review は、ほかのオプション（norms-only）を残す', 'norms-only' in core.MextFile(_p).load().options)
+# --scenario: summary・sensitivity・connectives
+_E = os.path.join(EX, 'sublease_scenarios.mext')
+_buf = io.StringIO()
+with contextlib.redirect_stdout(_buf):
+    core.main(['summary', _E, '--scenario', '承諾も特段の事情もない'])
+check('summary --scenario: シナリオの理論で要約する', 'シナリオ「承諾も特段の事情もない」' in _buf.getvalue() and '| 成り立つ' in _buf.getvalue(), _buf.getvalue()[:800])
+_mfs, _ths, _ = analysis.load(_E, '承諾も特段の事情もない')
+_rows_c = analysis.connective_sensitivity(_ths, _mfs)
+check('connectives --scenario: 作り直した理論にも同じシナリオをかける', all('承諾' not in ' '.join(r.get('gained', [])) for r in _rows_c) and len(_rows_c) >= 1)
+# [extra] の事実は、原子の種類にかかわらず感度分析の候補（シナリオで足した事実も）
+_mfe, _the, _ = analysis.load(os.path.join(TC, 'open_norms.mext'), None)
+with tempfile.TemporaryDirectory() as _d:
+    for _f in ('open_norms.matcha', 'open_norms.mext'):
+        shutil.copy(os.path.join(TC, _f), _d)
+    _p = os.path.join(_d, 'open_norms.mext')
+    _txt = open(_p, encoding='utf-8').read().replace('[extra]\n', '[extra]\nfact "公益／「人の生命の保護に必要」"\n', 1)
+    open(_p, 'w', encoding='utf-8').write(_txt)
+    _mfe, _the, _ = analysis.load(_p)
+    _c = [c for c in analysis.candidates(_the) if c.kind == 'extra-fact']
+    check('sensitivity: [extra] の事実は、要件の文言でも（--facts なしで）候補になる', len(_c) == 1 and '公益' in _c[0].text, str([(c.kind, c.text) for c in analysis.candidates(_the)]))
+# シナリオの表の「事実」は、要件の文言で与えた事実も数える
+_mfo = core.MextFile(os.path.join(TC, 'open_norms.mext')).load()
+_tho, _ = core.build(_mfo)
+_mfo.scenarios = [{'name': 's', 'line': 0, 'head': '', 'lines': [(1, 'fact "原則／「個人データの第三者提供」"'), (2, 'fact "同意／「本人の同意」"')]}]
+_ro = _scn.run(_tho, _mfo)
+check('scenarios: 事実の数に、要件の文言で与えた事実を含める', len(_scn.scenario_facts(_tho, _ro[0]['th'])) == 2)
+# conflicts の既定（auto）は、結論とその否定の極小の組がすべて入る大きさ。結論ごとに調べた組を示す
+_res = _scn.conflicts(_tho)
+check('conflicts: --size auto と、結論ごとの探索の表', _res['auto'] and _res['maxsize'] >= 4 and all(p['checked'] > 0 for p in _res['per'].values())
+      and '結論ごとの探索' in _scn.conflicts_md(_tho, _res, 'x.mext'), str(_res['per']))
+_res2 = _scn.conflicts(_tho, maxsize=1)
+check('conflicts: 上限を超えて一組も調べていない結論を「調べていない」と示す', '**調べていない**' in _scn.conflicts_md(_tho, _res2, 'x.mext'))
 print(f'失敗 {fail} 件')
 sys.exit(1 if fail else 0)

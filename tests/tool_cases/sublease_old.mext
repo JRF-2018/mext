@@ -1,6 +1,6 @@
 @mext 1
 theory: sublease_old.matcha
-source: sublease_old.matcha sha256=0372915aed138248
+source: sublease_old.matcha sha256=588328210460d229
 ; MEXT: Matcha EXTension notation。書式は mext の docs/mext.md（スキルでは references/mext.md）を参照。
 
 [ai]
@@ -24,7 +24,7 @@ source: sublease_old.matcha sha256=0372915aed138248
 
 ; ===== ここから下は mext.py が自動生成（手で直さない） =====
 [atoms]
-k1     claim  "#解除^民法612条2項 [無断転貸解除]"  ; L2
+k1     claim  "#解除^旧民法612条2項 [無断転貸解除]"  ; L2
 f1     fact   "本件賃貸借"  ; L2,L8
 r1     req    "無断転貸解除／「賃借人が賃借物について権利を譲り渡し、又は賃借物を転貸」"  ; L3
 f2     fact   "乙は丙に本件建物を転貸した"  ; L3
@@ -34,7 +34,7 @@ r3     req    "無断転貸解除／%解除の意思表示"  ; L5
 f4     fact   "甲は乙に解除を通知した"  ; L5
 x1     aux    "（L2 AND/3 #1）"  ; L2
 c1     concl  "甲は本件賃貸借を解除できる〔本件賃貸借〕"  ; L6,L10
-k2     claim  "#承諾の抗弁^民法612条1項 [承諾]"  ; L8
+k2     claim  "#承諾の抗弁^旧民法612条1項 [承諾]"  ; L8
 r4     req    "承諾／「賃貸人の承諾」"  ; L9
 f5     fact   "甲は転貸を口頭で承諾した"  ; L9
 ab1    ab     "ab(無断転貸解除)"
@@ -59,8 +59,8 @@ r13: -f5 -> -r4  ; L9 「賃貸人の承諾」（必要条件の否定）
 r14: -r4 -> -k2  ; L8 要件の否定による主張 承諾 の不成立
 
 [defaults]
-無断転貸解除: f1, x1 : k1, c1, -ab1 / k1, c1  ; claim L2 主張 ^民法612条2項
-承諾: f1, r4 : k2, -c1 / k2, -c1, ab1  ; claim L8 主張 ^民法612条1項
+無断転貸解除: f1, x1 : k1, c1, -ab1 / k1, c1  ; claim L2 主張 ^旧民法612条2項
+承諾: f1, r4 : k2, -c1 / k2, -c1, ab1  ; claim L8 主張 ^旧民法612条1項
 
 [priority]
 承諾 > 無断転貸解除

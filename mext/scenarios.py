@@ -36,6 +36,12 @@ def matcha_facts(th):
     return [l for l in th.W if th.by_id[abs(l)].kind == 'fact' and th.by_id[abs(l)].text not in targets]
 
 
+def scenario_facts(th, t):
+    """シナリオの理論 t の事実: 残った Matcha の事実と、シナリオで足した事実（要件の文言で与えたものを含む）"""
+    base = set(matcha_facts(th))
+    return [l for l in t.W if l in base or l not in th.W]
+
+
 def variant_W(th, W):
     t = copy.copy(th)
     t.W = list(W)
@@ -70,7 +76,7 @@ def apply(th, sc, errs, lenient=False, notes=None):
         e = []
         l = core.lit_from_text(th, rest, e)
         if l is None:
-            if lenient and cmd in ('drop', 'expect') and notes is not None:
+            if lenient and notes is not None:     # 旧い理論にない文言の fact は、どこにも効かない事実として飛ばす
                 notes += [f'{where} L{i}: {x}' for x in e]
             else:
                 errs += [f'{where} L{i}: {x}' for x in e]
@@ -171,6 +177,8 @@ def scenarios_md(th, mf, rows, path):
                 'Expectations: `"X"` holds in every preferred Extension, `-"X"` its negation holds, `!"X"` does not hold '
                 '(not a skeptical consequence), `?"X"` split (only in some Extensions). Scenarios test finitely many cases; '
                 'they are not a proof about every set of facts.)\n'))
+    L.append(_t('（「事実」は、残した Matcha の事実と、シナリオで足した事実（要件の文言で与えたものを含む）の数）\n',
+                '("facts" counts the Matcha facts kept and the facts added by the scenario, including requirements given as facts)\n'))
     L.append(_t('| シナリオ | 事実 | Extension | 期待 | 結果 |', '| scenario | facts | Extensions | expectations | result |'))
     L.append('|---|---|---|---|---|')
     for r in rows:
@@ -181,7 +189,7 @@ def scenarios_md(th, mf, rows, path):
         ext = f'{len(r["exts"])}' + (_t('（preferred {k}）', ' ({k} preferred)', k=np_) if r['th'].priority else '')
         if r['inconsistent']:
             ext += _t('・W が矛盾', ', W inconsistent')
-        L.append(f'| {esc(r["sc"]["name"])} | {len(matcha_facts(r["th"]))} | {ext} | {ok}/{n} | {res} |')
+        L.append(f'| {esc(r["sc"]["name"])} | {len(scenario_facts(th, r["th"]))} | {ext} | {ok}/{n} | {res} |')
     L.append('')
     for r in rows:
         L.append(f'## {r["sc"]["name"]}\n')
@@ -209,22 +217,52 @@ def scenarios_md(th, mf, rows, path):
     return '\n'.join(L)
 
 
-def by_text(th, sk, cr, bad):
-    """文言 -> 状態（二つの書き起こしを文言で突き合わせるため）"""
-    out = {}
-    for a in th.atoms.values():
-        if a.kind in ('concl', 'claim'):
-            out[a.text] = 'inconsistent' if bad else lit_status(a.id, sk, cr)
-    return out
+def atom_keys(th):
+    """原子 -> 突き合わせの鍵。ラベルのある主張は「$ラベル」（条番号が変わる改正でも、同じラベルなら同じ規定とみなす）、
+    ほかは文言"""
+    lab = {abs(l): name for name, l in th.labels.items() if th.by_id[abs(l)].kind == 'claim'}
+    return {a.id: ('$' + lab[a.id] if a.id in lab else a.text) for a in th.atoms.values()}
+
+
+def by_key(th, sk, cr, bad):
+    """鍵 -> 状態（二つの書き起こしを突き合わせるため。主張と結論だけ）"""
+    keys = atom_keys(th)
+    return {keys[a.id]: ('inconsistent' if bad else lit_status(a.id, sk, cr))
+            for a in th.atoms.values() if a.kind in ('concl', 'claim')}
+
+
+def counterpart(th, oth, l):
+    """新しい理論のリテラル l に当たる、旧い理論のリテラル（なければ None）"""
+    k = atom_keys(th)[abs(l)]
+    if k.startswith('$') and k[1:] in oth.labels:
+        ol = oth.labels[k[1:]]
+    else:
+        ol = core.lit_from_text(oth, core.qs(th.by_id[abs(l)].text))
+    if ol is None:
+        return None
+    return -ol if l < 0 else ol
+
+
+def key_text(th, oth, k):
+    """表に出す鍵: ラベルなら、新旧の主張の文言を添える"""
+    if not k.startswith('$'):
+        return k
+    texts = [x.by_id[abs(x.labels[k[1:]])].text for x in (oth, th) if k[1:] in x.labels]
+    texts = list(dict.fromkeys(texts))
+    return k + ((' (' + ' / '.join(texts) + ')') if texts else '')
 
 
 def against_md(th, mf, rows, oth, omf, orows_map, path, opath):
     L = [_t('# シナリオの回帰検査: {a} → {b}\n', '# Scenario regression: {a} → {b}\n', a=os.path.basename(opath), b=os.path.basename(path))]
     L.append(_t('（mext scenarios --against の出力。同じシナリオを旧い理論（{a}）と新しい理論（{b}）にかけ、'
-                '期待と、主張・結論の成否が変わったものを示す。原子は文言で対応づける。文言を変えた原子は「理論にない」と出る）\n',
+                '期待と、主張・結論の成否が変わったものを示す。ラベル（as）のある主張はラベルで、ほかは文言で対応づける'
+                '（条番号の変わる改正でも、同じ規定に同じラベルを付ければ対応する）。対応のない原子は「理論にない」と出る。'
+                '旧い理論にない文言の fact は、旧い理論ではどこにも効かない事実として飛ばす）\n',
                 '(output of mext scenarios --against: the same scenarios are run on the old theory ({a}) and the new one ({b}); '
-                'expectations and claims or conclusions whose status changed are listed. Atoms are matched by text; '
-                'an atom whose text changed appears as “not in the theory”.)\n', a=os.path.basename(opath), b=os.path.basename(path)))
+                'expectations and claims or conclusions whose status changed are listed. Claims with a label (as) are matched by label, '
+                'other atoms by text (give the same provision the same label even if its article number changes). Unmatched atoms appear '
+                'as “not in the theory”. A fact whose text is missing from the old theory is skipped there, as a fact that affects nothing.)\n',
+                a=os.path.basename(opath), b=os.path.basename(path)))
     changed_any = 0
     only_new, only_old = set(), set()
     for r in rows:
@@ -238,25 +276,23 @@ def against_md(th, mf, rows, oth, omf, orows_map, path, opath):
             continue
         for x in o['notes']:
             L.append(_t('- 注（旧い理論にない文言は飛ばした）: {x}', '- note (text missing from the old theory was skipped): {x}', x=x))
+        exp_changed = False
         for mark, l, i, st, ok, written in r['expects']:
-            ol = core.lit_from_text(oth, core.qs(th.by_id[abs(l)].text))
-            if ol is not None and l < 0:
-                ol = -ol
-            ost = 'absent' if ol is None else ('inconsistent' if o['inconsistent'] else lit_status(ol, o['sk'], o['cr']))
+            ol = counterpart(th, oth, l)
+            if ol is None:
+                L.append(f'- {expect_cell(th, mark, l, written)}: ' + _t('旧い理論に対応する原子がない（変化に数えない）→ {s}',
+                                                                        'no matching atom in the old theory (not counted as a change) → {s}', s=st_text(st)))
+                continue
+            ost = 'inconsistent' if o['inconsistent'] else lit_status(ol, o['sk'], o['cr'])
+            if ost != st:
+                exp_changed = True
             mk = '' if ost == st else ' **←**'
             L.append(f'- {expect_cell(th, mark, l, written)}: {st_text(ost)} → {st_text(st)}{mk}')
-        a = by_text(oth, o['sk'], o['cr'], o['inconsistent'])
-        b = by_text(th, r['sk'], r['cr'], r['inconsistent'])
+        a = by_key(oth, o['sk'], o['cr'], o['inconsistent'])
+        b = by_key(th, r['sk'], r['cr'], r['inconsistent'])
         diffs = [(t, a[t], b[t]) for t in sorted(set(a) & set(b)) if a[t] != b[t]]
         only_new.update(t for t in b if t not in a and b[t] != 'none')
         only_old.update(t for t in a if t not in b and a[t] != 'none')
-        exp_changed = False
-        for mark, l, i, st, ok, written in r['expects']:
-            ol = core.lit_from_text(oth, core.qs(th.by_id[abs(l)].text))
-            if ol is not None and l < 0:
-                ol = -ol
-            if ol is None or ('inconsistent' if o['inconsistent'] else lit_status(ol, o['sk'], o['cr'])) != st:
-                exp_changed = True
         if diffs or exp_changed:
             changed_any += 1
         if diffs:
@@ -264,7 +300,7 @@ def against_md(th, mf, rows, oth, omf, orows_map, path, opath):
             L.append(_t('| 主張・結論 | 旧 | 新 |', '| claim / conclusion | old | new |'))
             L.append('|---|---|---|')
             for t, x, y in diffs:
-                L.append(f'| {esc(t)} | {st_text(x)} | {st_text(y)} |')
+                L.append(f'| {esc(key_text(th, oth, t))} | {st_text(x)} | {st_text(y)} |')
         else:
             L.append(_t('- 両方の理論にある主張・結論の成否に変化はない', '- no change in the status of claims and conclusions present in both theories'))
         L.append('')
@@ -273,9 +309,9 @@ def against_md(th, mf, rows, oth, omf, orows_map, path, opath):
         L.append(_t('（どれかのシナリオで成り立つか、否定が成り立つか、分かれるもの。文言を変えただけのものも、ここに出る）\n',
                     '(those that hold, are negated or split in some scenario; atoms whose text merely changed also appear here)\n'))
         for t in sorted(only_old):
-            L.append(_t('- 旧だけ: {x}', '- old only: {x}', x=q(t)))
+            L.append(_t('- 旧だけ: {x}', '- old only: {x}', x=q(key_text(th, oth, t))))
         for t in sorted(only_new):
-            L.append(_t('- 新だけ: {x}', '- new only: {x}', x=q(t)))
+            L.append(_t('- 新だけ: {x}', '- new only: {x}', x=q(key_text(th, oth, t))))
         L.append('')
     L.insert(2, _t('帰結が変わったシナリオ: {n} / {m}\n', 'Scenarios whose consequences changed: {n} / {m}\n', n=changed_any, m=len(rows)))
     return '\n'.join(L)
@@ -441,16 +477,19 @@ def classify(t, a):
     return 'other', exts, pref
 
 
-def conflicts(th, maxsize=4, limit=200, keep_facts=False, kinds=('concl',)):
+AUTO_MIN, AUTO_MAX = 4, 12
+
+
+def conflicts(th, maxsize='auto', limit=200, keep_facts=False, kinds=('concl',)):
     mf_facts = matcha_facts(th)
     fixed = [l for l in th.W if keep_facts or l not in mf_facts]
     cands = sorted({abs(l) for l in ([] if keep_facts else mf_facts)} | set(open_leaves(th)))
-    sup, capped = supports(th, fixed, cands, max(maxsize, 8))
+    auto = maxsize in (None, 'auto')
+    smax = AUTO_MAX if auto else max(int(maxsize), 8)
+    sup, capped = supports(th, fixed, cands, smax)
     up = reach(th, list(fixed) + [x for a in cands for x in (a, -a)])
-    res = {'cands': cands, 'maxsize': maxsize, 'capped': capped, 'sup': sup, 'fixed': fixed, 'keep_facts': keep_facts,
-           'unresolved': [], 'checked_deciders': 0, 'strict': [], 'resolved': [], 'dead': [], 'idle_prio': [], 'checked': 0, 'truncated': False}
-    # (a) 結論とその否定をともに導きうる、無矛盾な事実の組
-    jobs = []
+    # 結論ごとに、結論とその否定の支えを合わせた無矛盾な組の、最小の大きさ
+    pairs = {}
     for a in sorted(th.atoms.values(), key=lambda a: a.id):
         if a.kind not in kinds or not sup.get(a.id) or not sup.get(-a.id):
             continue
@@ -458,10 +497,26 @@ def conflicts(th, maxsize=4, limit=200, keep_facts=False, kinds=('concl',)):
         for s1 in sup[a.id]:
             for s2 in sup[-a.id]:
                 u = s1 | s2
-                if consistent(u) and len(u) <= maxsize:
+                if consistent(u):
                     minimal_add(sets, u, 64)
-        for u in sorted(sets, key=lambda u: (len(u), sorted(u))):
-            jobs.append((a.id, u))
+        if sets:
+            pairs[a.id] = sets
+    if auto:
+        # 既定: 結論とその否定の支えを合わせた極小の組が、すべて入る大きさ（4〜12）
+        need = max((len(u) for v in pairs.values() for u in v), default=AUTO_MIN)
+        maxsize = min(max(need, AUTO_MIN), AUTO_MAX)
+    maxsize = int(maxsize)
+    res = {'cands': cands, 'maxsize': maxsize, 'auto': auto, 'capped': capped, 'sup': sup, 'fixed': fixed, 'keep_facts': keep_facts,
+           'unresolved': [], 'checked_deciders': 0, 'strict': [], 'resolved': [], 'dead': [], 'idle_prio': [], 'checked': 0, 'truncated': False,
+           'per': {}}
+    # (a) 結論とその否定をともに導きうる、無矛盾な事実の組。小さい組から、結論をまたいで順に調べる（上限で打ち切っても、結論ごとに偏らない）
+    jobs = []
+    for a, sets in pairs.items():
+        ok = [u for u in sets if len(u) <= maxsize]
+        res['per'][a] = {'min': min(len(u) for u in sets), 'planned': len(ok), 'checked': 0,
+                         'over': any(len(u) > maxsize for u in sets), 'kinds': set()}
+        jobs += [(a, u) for u in ok]
+    jobs.sort(key=lambda x: (len(x[1]), x[0], sorted(x[1])))
     found = {}
     for a, u in jobs:
         if res['checked'] >= limit:
@@ -472,6 +527,8 @@ def conflicts(th, maxsize=4, limit=200, keep_facts=False, kinds=('concl',)):
         t = variant_W(th, fixed + sorted(u, key=abs))
         kind, exts, pref = classify(t, a)
         res['checked'] += 1
+        res['per'][a]['checked'] += 1
+        res['per'][a]['kinds'].add(kind)
         if kind == 'unresolved':
             found.setdefault(a, []).append(u)
             # 定めていない候補のうち、一つ定めると衝突が解けるもの（決め手になる候補）
@@ -545,7 +602,10 @@ def conflicts_md(th, res, path):
     L.append(_t('- 候補の事実: {n} 個（各候補は、成り立つ・否定が成り立つ・どちらとも定めない、の三通り）{k}',
                 '- candidate facts: {n} (each may hold, be negated, or be left open){k}', n=len(res['cands']),
                 k=_t('。Matcha の事実は固定（--keep-facts）', '; the Matcha facts are fixed (--keep-facts)') if res['keep_facts'] else ''))
-    L.append(_t('- 事実の組の大きさの上限: {m}', '- maximum size of a set of facts: {m}', m=res['maxsize']))
+    L.append(_t('- 事実の組の大きさの上限: {m}{a}', '- maximum size of a set of facts: {m}{a}', m=res['maxsize'],
+                a=_t('（自動: 結論とその否定をともに導く極小の組がすべて入る大きさ。{lo}〜{hi}。--size で変えられる）',
+                     ' (auto: large enough for every minimal set deriving a conclusion and its negation, {lo} to {hi}; change with --size)',
+                     lo=AUTO_MIN, hi=AUTO_MAX) if res.get('auto') else ''))
     L.append(_t('- Extension を計算して確かめた組: {c}{t}', '- sets checked by computing Extensions: {c}{t}', c=res['checked'],
                 t=_t('（上限に達して打ち切った。--limit で増やせる）', ' (stopped at the limit; raise it with --limit)') if res['truncated'] else ''))
     if res.get('checked_deciders'):
@@ -556,6 +616,29 @@ def conflicts_md(th, res, path):
                     '- literals whose supports (sets of facts that can derive them) were cut off by size or number: {n}. Conflicts involving them may be '
                     'missing, and (b) and (c) skip them', n=len(res['capped'])))
     L.append('')
+    if res.get('per'):
+        L.append(_t('### 結論ごとの探索\n', '### Search per conclusion\n'))
+        L.append(_t('結論とその否定をともに導きうる結論ごとに、両方を導く無矛盾な事実の組の最小の大きさと、調べた組の数。'
+                    '衝突の見つかった組を含む、より大きな組は調べない。「調べていない」は、この結論について一組も Extension を計算していないことを示す（衝突がないとは言えない）。\n',
+                    'For each conclusion whose negation can also be derived: the smallest consistent set of facts deriving both, and how many sets '
+                    'were checked (larger sets containing one with a conflict are skipped). “Not checked” means no Extension was computed for this conclusion (no claim that it has no conflict).\n'))
+        L.append(_t('| 結論 | 最小の組 | 調べた組 | 結果 |', '| conclusion | smallest set | sets checked | result |'))
+        L.append('|---|---|---|---|')
+        names = {'unresolved': _t('解消されない衝突', 'unresolved'), 'pos': _t('成り立つ側で解消', 'resolved for it'),
+                 'neg': _t('否定の側で解消', 'resolved against it'), 'strict': _t('確定規則で矛盾', 'strict contradiction'),
+                 'other': _t('どちらも出ない', 'neither')}
+        for a, p in sorted(res['per'].items(), key=lambda x: (x[1]['checked'] > 0, x[0])):
+            if p['checked'] == 0:
+                r = _t('**調べていない**', '**not checked**') + (_t('（上限 {m} を超える）', ' (exceeds the limit {m})', m=res['maxsize'])
+                                                                if p['planned'] == 0 else _t('（確かめる組の上限で打ち切り）', ' (stopped at --limit)'))
+            else:
+                r = join(names[k] for k in sorted(p['kinds']))
+                if p['checked'] < p['planned']:
+                    r += _t('（{n} 組のうち {c} 組）', ' ({c} of {n} sets)', n=p['planned'], c=p['checked'])
+                if p['over']:
+                    r += _t('。上限を超える組もある', '; some sets exceed the size limit')
+            L.append(f'| {esc(th.by_id[a].text)} | {p["min"]} | {p["checked"]} | {esc(r)} |')
+        L.append('')
     L.append(_t('## (a) 解消されない衝突\n', '## (a) Unresolved conflicts\n'))
     L.append(_t('結論とその否定が、別々の preferred Extension に入る（優先で決まらない）事実の組。極小のものだけを示す。'
                 '「事実の組」に挙げない候補は、成り立つとも否定ともしていない（定めない）。'
@@ -646,7 +729,7 @@ def add_parsers(sub):
     p.add_argument('-o', '--output')
     p = sub.add_parser('conflicts', help='衝突を生む事実の組・働きえない主張・働かない例外の探索 / search for conflicts, vacuous claims and idle exceptions')
     p.add_argument('file')
-    p.add_argument('--size', type=int, default=4, help='事実の組の大きさの上限（既定 4） / maximum size of a set of facts')
+    p.add_argument('--size', default='auto', help='事実の組の大きさの上限（整数か auto。既定 auto: 結論とその否定を導く極小の組がすべて入る大きさ、4〜12） / maximum size of a set of facts (integer or auto)')
     p.add_argument('--limit', type=int, default=200, help='Extension を計算して確かめる組の上限（既定 200） / maximum number of sets checked')
     p.add_argument('--keep-facts', action='store_true', help='Matcha の事実を固定し、立証の手段のない要件だけを開く / keep the Matcha facts fixed')
     p.add_argument('--all', action='store_true', help='結論だけでなく、主張・要件などの衝突も示す / also report conflicts of claims, requirements, etc.')

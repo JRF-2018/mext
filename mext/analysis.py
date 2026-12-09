@@ -27,10 +27,21 @@ INCONSISTENT = core.INCONSISTENT
 # ---------------------------------------------------------------------------
 # 共通
 # ---------------------------------------------------------------------------
-def load(path):
+def load(path, scenario=None):
     mf = core.MextFile(path).load()
     th, diags = core.build(mf)
+    if scenario:
+        th = core.scenario_theory(mf, th, scenario)
     return mf, th, diags
+
+
+def with_scenario(args, md):
+    """--scenario のとき、出力の見出しの次に、どのシナリオの結果かを一行置く"""
+    sc = getattr(args, 'scenario', None)
+    if not sc:
+        return md
+    head, _, rest = md.partition('\n')
+    return head + '\n\n' + _t('（シナリオ「{n}」の事実の組をかけた理論についての結果）', '(results for the theory under the scenario “{n}”)', n=sc) + '\n' + rest
 
 
 def variant(th, drop_defaults=(), drop_facts=(), add_facts=()):
@@ -141,8 +152,8 @@ def candidates(th, facts=False):
     for l in th.W:
         a = th.by_id[abs(l)]
         kind_ai = fk.get(a.text, (None,))[0]
-        if a.kind == 'extra' or facts or kind_ai in ('仮定', '著者の主張') or a.text in getattr(th, 'supplied', {}):
-            kind = 'extra-fact' if a.kind == 'extra' else ('fact-' + kind_ai if kind_ai else 'fact')
+        if a.kind == 'extra' or l in getattr(th, 'extra_facts', ()) or facts or kind_ai in ('仮定', '著者の主張') or a.text in getattr(th, 'supplied', {}):
+            kind = 'extra-fact' if (a.kind == 'extra' or l in getattr(th, 'extra_facts', ())) else ('fact-' + kind_ai if kind_ai else 'fact')
             out.append(Cand(None, kind, ('f', l), th.lit_str(l), th.lit_text(l), a.lines[0] if a.lines else '', kind_ai or ''))
     # 補った要件のうち、あてはめの評価を持たないもの（書き起こした者が足した関門）は、「満たすとみなす」ことを候補にする。
     # 外すと新たに成り立つ結論（感度分析の「外すと新たに成り立つ結論」）として効く
@@ -609,7 +620,7 @@ def sensitivity_md(th, res, path, full=False):
 
 
 def cmd_sensitivity(args):
-    mf, th, _ = load(args.file)
+    mf, th, _ = load(args.file, getattr(args, 'scenario', None))
     targets = None
     if args.target:
         errs = []
@@ -617,7 +628,7 @@ def cmd_sensitivity(args):
         if errs:
             raise SystemExit(_t('対象を解決できません: ', 'cannot resolve the targets: ') + '; '.join(errs))
     res = sensitivity(th, targets, args.size, args.facts)
-    md = sensitivity_md(th, res, args.file, full=getattr(args, 'full', False))
+    md = with_scenario(args, sensitivity_md(th, res, args.file, full=getattr(args, 'full', False)))
     if args.output:
         open(args.output, 'w', encoding='utf-8').write(md + '\n')
         print(_t('{o} を書き出しました', 'wrote {o}', o=args.output))
@@ -690,6 +701,8 @@ def connective_sensitivity(th, mf):
         try:
             mf2.errs = []
             th2 = core.build_from_docs(mf2, th.ai, th.files, th.docs)
+            if getattr(th, 'scenario_sc', None):        # --scenario: 作り直した理論にも同じシナリオをかける
+                th2 = core.scenario_theory(mf2, th2, th.scenario_sc['name'])
             new, _, _ = concl_status(th2)
             dep2 = {t: v for t, v in dependency(th2).items() if t in finals}
         finally:
@@ -744,8 +757,8 @@ def connectives_md(th, rows, path):
 
 
 def cmd_connectives(args):
-    mf, th, _ = load(args.file)
-    md = connectives_md(th, connective_sensitivity(th, mf), args.file)
+    mf, th, _ = load(args.file, getattr(args, 'scenario', None))
+    md = with_scenario(args, connectives_md(th, connective_sensitivity(th, mf), args.file))
     if args.output:
         open(args.output, 'w', encoding='utf-8').write(md + '\n')
         print(_t('{o} を書き出しました', 'wrote {o}', o=args.output))
@@ -1059,8 +1072,8 @@ def summary_md(th, mf, path):
 
 
 def cmd_summary(args):
-    mf, th, _ = load(args.file)
-    md = summary_md(th, mf, args.file)
+    mf, th, _ = load(args.file, getattr(args, 'scenario', None))
+    md = with_scenario(args, summary_md(th, mf, args.file))
     if args.output:
         open(args.output, 'w', encoding='utf-8').write(md + '\n')
         print(_t('{o} を書き出しました', 'wrote {o}', o=args.output))
@@ -1139,6 +1152,7 @@ def lint(th, mf, exts=None, pref=None):
         names = {n.head, f'%{n.head}', f'「{n.head}」'}
         return any(abs(l) in extra_lits for nm in names for l in th.aliases.get(nm, ()))
     concl_texts = {}
+    norms_open = []       # options: norms-only のとき、事実をシナリオで与える要件
     n_claims, one_step = 0, []
     for f, doc in zip(th.files, th.docs):
         for n in walk(doc):
@@ -1165,6 +1179,8 @@ def lint(th, mf, exts=None, pref=None):
                                    'the requirement “{h}” repeats the conclusion of the claim at {w}. To use an earlier conclusion as a '
                                    'requirement, write {l} (copying the text makes a different proposition that needs a same judgment)',
                                    h=n.head, w=hit[1], l=lab)))
+                elif 'norms-only' in mf.options:
+                    norms_open.append(n.head)
                 else:
                     out.append((W, at(f, n.line), '立証の手段のない要件',
                                 _t('要件「{h}」には、あてはめる事実（<=）も下位の要件（:）もない。'
@@ -1301,6 +1317,13 @@ def lint(th, mf, exts=None, pref=None):
                         _t('[ai] connective の宛先「{x}」が、二つ以上を並べたどの箇所にも当たらない（効いていない）。'
                            '主張のラベル、要件・論点の文言、または L行番号で指す', '[ai] connective target “{x}” matches no place that combines two or more items '
                            '(it has no effect). Use a claim label, a requirement or issue text, or L<line>', x=t)))
+    if norms_open:
+        out.append((I, _t('全体', 'whole'), '立証の手段のない要件',
+                    _t('規範だけの書き起こし（options: norms-only）なので、事実も下位の要件もない要件 {n} 個（{x}）は、シナリオの fact で与える要件として扱い、'
+                       '警告にしない。シナリオで与えない要件を含む主張は、そのシナリオでは働かない',
+                       'this is a norms-only transcription (options: norms-only), so the {n} requirements with neither facts nor sub-requirements ({x}) '
+                       'are treated as requirements given by scenario facts, not as warnings. Claims containing requirements a scenario does not give do not apply in it',
+                       n=len(norms_open), x=join(q(h) for h in norms_open[:5]) + ('…' if len(norms_open) > 5 else ''))))
     # 循環した定義: 互いを根拠にしあうだけで、外から導く道のない原子の輪（決して導かれず、黙って「成り立たない」に落ちる）
     for cyc in unfounded_cycles(th):
         lines = sorted({ln for a in cyc for ln in th.by_id[abs(a)].lines})
@@ -1740,6 +1763,7 @@ def cmd_audit(args):
 def add_parsers(sub):
     p = sub.add_parser('sensitivity', help='感度分析: 前提を外すと、どの結論が成り立たなくなるか / sensitivity: which conclusions fail when premises are removed')
     p.add_argument('file')
+    p.add_argument('--scenario', help='[scenario 名前] の事実の組をかけた理論について調べる / analyze the theory under a scenario')
     p.add_argument('--target', action='append', help='対象の結論（何度でも指定できる。既定は懐疑的帰結と、一部の Extension でだけ成り立つ結論） / target conclusion (repeatable)')
     p.add_argument('--size', default='auto', help="同時に外す前提の数の上限（整数か auto） / max number of premises removed together (integer or auto)")
     p.add_argument('--facts', action='store_true', help='Matcha の事実（W）も候補にする / also use the facts in W as candidates')
@@ -1747,9 +1771,11 @@ def add_parsers(sub):
     p.add_argument('-o', '--output')
     p = sub.add_parser('summary', help='一画面の要約 / one-screen summary of final conclusions, decisive premises and the scope of verification')
     p.add_argument('file')
+    p.add_argument('--scenario', help='[scenario 名前] の事実の組をかけた理論について調べる / analyze the theory under a scenario')
     p.add_argument('-o', '--output')
     p = sub.add_parser('connectives', help='結び方の感度 / sensitivity to AND / OR connectives')
     p.add_argument('file')
+    p.add_argument('--scenario', help='[scenario 名前] の事実の組をかけた理論について調べる / analyze the theory under a scenario')
     p.add_argument('-o', '--output')
     p = sub.add_parser('changed', help='記録の後の変更 / whether the .matcha or the memo changed since this .mext was made')
     p.add_argument('file')

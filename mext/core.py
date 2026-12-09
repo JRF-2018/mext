@@ -83,6 +83,7 @@ class Theory:
         self.eval_status = {}  # 評価の文言 -> 実際に効いた review（ok / doubtful / reject / None）
         self.app_status = []   # 評価のないあてはめ（確定規則として読まれる）: (要件の文言, 行, review か None, 注, ファイル)
         self.notes = []
+        self.extra_facts = []  # [extra] の fact で足したリテラル
 
     def alias(self, text, l):
         if text:
@@ -715,7 +716,9 @@ class Compiler:
             note = '[extra] ' + (note or '')
             try:
                 if kind == 'fact':
-                    self.th.add_W(self.parse_lit(body))
+                    l = self.parse_lit(body)
+                    self.th.add_W(l)
+                    self.th.extra_facts.append(l)     # [extra] で足した事実（感度分析の候補にする）
                 elif kind == 'rule':
                     b, h = body.split('->')
                     self.th.add_rule([self.parse_lit(x) for x in split_lits(b)], self.parse_lit(h), 0, note)
@@ -1459,7 +1462,9 @@ def _solve_write(mf, args):
         mf.options.add('no-review')
         mf.header = [ln for ln in mf.header if not ln.startswith('options:')]
         idx = next((i + 1 for i, ln in enumerate(mf.header) if ln.startswith('theory:')), len(mf.header))
-        mf.header.insert(idx, 'options: no-review   ; ' + _t('[ai] の review を反映しない（書かれたとおりの理論）', 'ignore [ai] reviews (the theory as written)'))
+        others = ' '.join(sorted(o for o in mf.options if o != 'no-review'))      # ほかのオプション（norms-only など）は残す
+        mf.header.insert(idx, 'options: no-review' + (' ' + others if others else '') + '   ; '
+                         + _t('[ai] の review を反映しない（書かれたとおりの理論）', 'ignore [ai] reviews (the theory as written)'))
     th, diags = build(mf)
     exts, pref, conflicting = solve(th)
     write_mext(mf, th, exts, pref, conflicting, diags)
@@ -1651,6 +1656,8 @@ def scenario_theory(mf, th, name):
     t, _ = scenarios.apply(th, sc, errs)
     if errs:
         raise SystemExit('\n'.join(errs))
+    t.scenario_sc = sc            # 理論を作り直すコマンド（connectives）が、同じシナリオをかけ直すため
+    t.extra_facts = list(getattr(th, 'extra_facts', [])) + [l for l in t.W if l not in th.W]   # シナリオで足した事実も感度分析の候補にする
     return t
 
 
