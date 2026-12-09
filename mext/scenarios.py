@@ -64,7 +64,7 @@ def apply(th, sc, errs, lenient=False, notes=None):
             drop = set(matcha_facts(th))
             W = [l for l in W if l not in drop]
             continue
-        mark = ''
+        mark, written = '', rest
         if cmd == 'expect' and rest[:1] in ('!', '?'):
             mark, rest = rest[0], rest[1:].strip()
         e = []
@@ -89,7 +89,7 @@ def apply(th, sc, errs, lenient=False, notes=None):
         else:
             if mark == '' and l < 0:
                 mark, l = '-', -l
-            expects.append((mark, l, i))
+            expects.append((mark, l, i, written))
     return variant_W(th, W), expects
 
 
@@ -130,6 +130,15 @@ def expect_str(mark, text):
     return f'{mark}"{text}"' if mark != '-' else f'-"{text}"'
 
 
+def expect_cell(th, mark, l, written):
+    """期待の表示: 書いたとおりの文言。原子の文言と違えば（別名・neg でまとめた文言など）、読んだ原子を添える"""
+    shown = f'`{written}`'           # written は印（! ? -）を含めて書いたとおり
+    canon = expect_str(mark, th.lit_text(l))
+    if canon.replace('¬', '-') != written.replace('¬', '-'):
+        shown += _t('（{c} と読んだ）', ' (read as {c})', c=f'`{canon}`')
+    return shown
+
+
 def run(th, mf, lenient=False):
     """シナリオごとに {sc, errs, notes, th, exts, pref, sk, cr, expects, inconsistent}"""
     out = []
@@ -139,9 +148,9 @@ def run(th, mf, lenient=False):
         exts, pref, sk, cr = solve_status(t)
         bad = bool(core.w_conflicts(t))
         res = []
-        for mark, l, i in expects:
+        for mark, l, i, written in expects:
             st = 'inconsistent' if bad else lit_status(l, sk, cr)
-            res.append((mark, l, i, st, (not bad) and expect_ok(mark, st)))
+            res.append((mark, l, i, st, (not bad) and expect_ok(mark, st), written))
         out.append({'sc': sc, 'errs': errs, 'notes': notes, 'th': t, 'exts': exts, 'pref': pref, 'sk': sk, 'cr': cr,
                     'expects': res, 'inconsistent': bad})
     return out
@@ -190,8 +199,8 @@ def scenarios_md(th, mf, rows, path):
             L.append('')
             L.append(_t('| 期待 | 結果 | 成否 |', '| expectation | result | |'))
             L.append('|---|---|---|')
-            for mark, l, i, st, ok in r['expects']:
-                L.append(f'| `{esc(expect_str(mark, th.lit_text(l)))}` (L{i}) | {st_text(st)} | {"✓" if ok else "✗"} |')
+            for mark, l, i, st, ok, written in r['expects']:
+                L.append(f'| {esc(expect_cell(th, mark, l, written))} (L{i}) | {st_text(st)} | {"✓" if ok else "✗"} |')
         if finals:
             L.append('')
             L.append(_t('最終的な結論: ', 'Final conclusions: ') + join(
@@ -229,19 +238,23 @@ def against_md(th, mf, rows, oth, omf, orows_map, path, opath):
             continue
         for x in o['notes']:
             L.append(_t('- 注（旧い理論にない文言は飛ばした）: {x}', '- note (text missing from the old theory was skipped): {x}', x=x))
-        for mark, l, i, st, ok in r['expects']:
+        for mark, l, i, st, ok, written in r['expects']:
             ol = core.lit_from_text(oth, core.qs(th.by_id[abs(l)].text))
+            if ol is not None and l < 0:
+                ol = -ol
             ost = 'absent' if ol is None else ('inconsistent' if o['inconsistent'] else lit_status(ol, o['sk'], o['cr']))
             mk = '' if ost == st else ' **←**'
-            L.append(f'- `{esc(expect_str(mark, th.lit_text(l)))}`: {st_text(ost)} → {st_text(st)}{mk}')
+            L.append(f'- {expect_cell(th, mark, l, written)}: {st_text(ost)} → {st_text(st)}{mk}')
         a = by_text(oth, o['sk'], o['cr'], o['inconsistent'])
         b = by_text(th, r['sk'], r['cr'], r['inconsistent'])
         diffs = [(t, a[t], b[t]) for t in sorted(set(a) & set(b)) if a[t] != b[t]]
         only_new.update(t for t in b if t not in a and b[t] != 'none')
         only_old.update(t for t in a if t not in b and a[t] != 'none')
         exp_changed = False
-        for mark, l, i, st, ok in r['expects']:
+        for mark, l, i, st, ok, written in r['expects']:
             ol = core.lit_from_text(oth, core.qs(th.by_id[abs(l)].text))
+            if ol is not None and l < 0:
+                ol = -ol
             if ol is None or ('inconsistent' if o['inconsistent'] else lit_status(ol, o['sk'], o['cr'])) != st:
                 exp_changed = True
         if diffs or exp_changed:
@@ -434,8 +447,8 @@ def conflicts(th, maxsize=4, limit=200, keep_facts=False, kinds=('concl',)):
     cands = sorted({abs(l) for l in ([] if keep_facts else mf_facts)} | set(open_leaves(th)))
     sup, capped = supports(th, fixed, cands, max(maxsize, 8))
     up = reach(th, list(fixed) + [x for a in cands for x in (a, -a)])
-    res = {'cands': cands, 'maxsize': maxsize, 'capped': capped, 'fixed': fixed, 'keep_facts': keep_facts,
-           'unresolved': [], 'strict': [], 'resolved': [], 'dead': [], 'idle_prio': [], 'checked': 0, 'truncated': False}
+    res = {'cands': cands, 'maxsize': maxsize, 'capped': capped, 'sup': sup, 'fixed': fixed, 'keep_facts': keep_facts,
+           'unresolved': [], 'checked_deciders': 0, 'strict': [], 'resolved': [], 'dead': [], 'idle_prio': [], 'checked': 0, 'truncated': False}
     # (a) 結論とその否定をともに導きうる、無矛盾な事実の組
     jobs = []
     for a in sorted(th.atoms.values(), key=lambda a: a.id):
@@ -461,7 +474,21 @@ def conflicts(th, maxsize=4, limit=200, keep_facts=False, kinds=('concl',)):
         res['checked'] += 1
         if kind == 'unresolved':
             found.setdefault(a, []).append(u)
-            res['unresolved'].append((a, u, exts, pref, t))
+            # 定めていない候補のうち、一つ定めると衝突が解けるもの（決め手になる候補）
+            deciders = []
+            if len(res['unresolved']) < 20:
+                used = {abs(x) for x in u}
+                for c in cands:
+                    if c in used:
+                        continue
+                    for sl in (c, -c):
+                        k2, _, _ = classify(variant_W(th, fixed + sorted(u, key=abs) + [sl]), a)
+                        res['checked_deciders'] += 1
+                        if k2 in ('pos', 'neg'):
+                            deciders.append((sl, k2))
+            else:
+                deciders = None
+            res['unresolved'].append((a, u, exts, pref, t, deciders))
         elif kind == 'strict':
             found.setdefault(a, []).append(u)
             res['strict'].append((a, u, core.w_conflicts(t)))
@@ -521,6 +548,8 @@ def conflicts_md(th, res, path):
     L.append(_t('- 事実の組の大きさの上限: {m}', '- maximum size of a set of facts: {m}', m=res['maxsize']))
     L.append(_t('- Extension を計算して確かめた組: {c}{t}', '- sets checked by computing Extensions: {c}{t}', c=res['checked'],
                 t=_t('（上限に達して打ち切った。--limit で増やせる）', ' (stopped at the limit; raise it with --limit)') if res['truncated'] else ''))
+    if res.get('checked_deciders'):
+        L.append(_t('- 決め手になる候補を調べるために計算した組: {n}', '- sets computed to find deciding candidates: {n}', n=res['checked_deciders']))
     if res['capped']:
         L.append(_t('- 支え（導きうる事実の組）を大きさ・数の上限で打ち切ったリテラル: {n} 個。それらについては衝突が漏れうるほか、'
                     '(b)(c) は判定せずに飛ばした',
@@ -528,18 +557,37 @@ def conflicts_md(th, res, path):
                     'missing, and (b) and (c) skip them', n=len(res['capped'])))
     L.append('')
     L.append(_t('## (a) 解消されない衝突\n', '## (a) Unresolved conflicts\n'))
-    L.append(_t('結論とその否定が、別々の preferred Extension に入る（優先で決まらない）事実の組。極小のものだけを示す。\n',
-                'Sets of facts under which a conclusion and its negation fall into different preferred Extensions (no priority decides). Minimal sets only.\n'))
+    L.append(_t('結論とその否定が、別々の preferred Extension に入る（優先で決まらない）事実の組。極小のものだけを示す。'
+                '「事実の組」に挙げない候補は、成り立つとも否定ともしていない（定めない）。'
+                '「決め手になる候補」は、定めていない候補のうち、それ一つを成り立つ（または否定）と定めると衝突が解けるもの'
+                '（+ は結論が、¬ は否定が成り立つ）。衝突は、それらが定まらないときに起きている。\n\n'
+                '出たものは、原文に照らして三つに分ける: 原文の欠陥（規範が衝突を解いていない）、書き起こしの誤り（優先・same・neg の書き落とし）、'
+                '原文が意図して開いたままにしているもの（決着しないことが読みである。文学・論説に多い）。三つ目を、衝突を消すために優先を足して閉じない。'
+                '優先を足すなら、原文の根拠を :: 優先 の行の // 注とメモに残す。原文が勝ち負けを言っていないなら、優先は書かない。\n',
+                'Sets of facts under which a conclusion and its negation fall into different preferred Extensions (no priority decides). Minimal sets only. '
+                'Candidates not listed in the set are left open (neither holding nor negated). “Deciding candidates” are open candidates that resolve the '
+                'conflict when fixed alone (+: the conclusion holds, ¬: its negation holds); the conflict arises while they are undecided.\n\n'
+                'Sort each finding against the source into one of three: a defect of the source (the norms do not resolve the conflict), a transcription '
+                'error (a missing priority, same or neg), or something the source deliberately leaves open (the lack of resolution is the reading; common '
+                'in literature and essays). Do not close the third kind by adding a priority just to remove the conflict. If you add a priority, record '
+                'its grounds in the source in a // note on the :: priority line and in the memo. If the source does not say which side wins, do not add a priority.\n'))
     if res['unresolved']:
-        L.append(_t('| 結論 | 事実の組 | Extension |', '| conclusion | set of facts | Extensions |'))
-        L.append('|---|---|---|')
-        for a, u, exts, pref, t in res['unresolved']:
+        L.append(_t('| 結論 | 事実の組 | 決め手になる候補 | Extension |', '| conclusion | set of facts | deciding candidates | Extensions |'))
+        L.append('|---|---|---|---|')
+        for a, u, exts, pref, t, deciders in res['unresolved']:
             gen = []
             for E, p in zip(exts, pref):
                 if p and E != INCONSISTENT and (a in E or -a in E):
                     g = [n for n in core.generating(t, E) if t.defaults[n].kind in ('claim', 'extra', 'eval')]
                     gen.append(('+' if a in E else '¬') + ('(' + ', '.join(g) + ')' if g else ''))
-            L.append(f'| {esc(th.by_id[a].text)} | {esc(fset(th, u))} | {esc(" / ".join(gen))} |')
+            if deciders is None:
+                op = _t('（調べていない）', '(not checked)')
+            elif not deciders:
+                op = _t('（なし: どれを一つ定めても解けない）', '(none: fixing any one does not resolve it)')
+            else:
+                op = join(('¬' if sl < 0 else '') + q(th.by_id[abs(sl)].text) + ' → ' + ('+' if k == 'pos' else '¬') for sl, k in deciders[:8]) \
+                    + (_t(' ほか {n} 個', ' and {n} more', n=len(deciders) - 8) if len(deciders) > 8 else '')
+            L.append(f'| {esc(th.by_id[a].text)} | {esc(fset(th, u))} | {esc(op)} | {esc(" / ".join(gen))} |')
     else:
         L.append(_t('範囲内には見つからなかった。', 'None found within the range.'))
     L.append('')

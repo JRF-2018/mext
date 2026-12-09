@@ -877,7 +877,7 @@ _omf.scenarios = _mf.scenarios
 _orows = {r['sc']['name']: r for r in _scn.run(_oth, _omf, lenient=True)}
 _amd = _scn.against_md(_th, _mf, _rows, _oth, _omf, _orows, 'new.mext', 'old.mext')
 check('scenarios --against: 帰結が変わるシナリオ（判例の抗弁だけの事例）を示す',
-      '帰結が変わったシナリオ: 1 / 5' in _amd and '`-"甲は本件賃貸借を解除できる〔本件賃貸借〕"`: 成り立つ → 否定が成り立つ **←**' in _amd, _amd[:1500])
+      '帰結が変わったシナリオ: 1 / 5' in _amd and '`-"甲は本件賃貸借を解除できる〔本件賃貸借〕"` と読んだ）: 成り立つ → 否定が成り立つ **←**' in _amd, _amd[:1500])
 check('scenarios --against: 旧い理論にない文言の drop は注にとどめ、新しい主張は一度だけ示す',
       '旧い理論にない文言は飛ばした' in _amd and _amd.count('新だけ: 「#非背信性') == 1)
 
@@ -887,6 +887,10 @@ _res = _scn.conflicts(_th)
 _un = [(_th.by_id[a].text, sorted(_th.by_id[abs(x)].text for x in u)) for a, u, *_ in _res['unresolved']]
 check('conflicts: 優先のない原則と別の主張の衝突を、極小の事実の組で示す',
       _un == [('提供できる〔本件提供〕', ['公益／「人の生命の保護に必要」', '原則／「個人データの第三者提供」'])], str(_un))
+_dec = [(_th.by_id[abs(sl)].text, sl > 0, k) for sl, k in _res['unresolved'][0][5]]
+check('conflicts: 定めていない候補のうち、一つ定めると衝突が解けるもの（決め手）を示す', _dec == [('同意／「本人の同意」', True, 'pos')], str(_dec))
+check('conflicts: 出力に決め手の欄と、三つの分類（原文が開いたままにしているもの）の注がある',
+      '決め手になる候補' in _scn.conflicts_md(_th, _res, 'x.mext') and '意図して開いたまま' in _scn.conflicts_md(_th, _res, 'x.mext'))
 check('conflicts: 例外で解消される衝突は (a) に出さない', any(k == 'pos' for _, _, k in _res['resolved']), str(_res['resolved']))
 check('conflicts: 両立しない要件を持つ主張を、働きえない主張として示す', [d.name for d, _ in _res['dead']] == ['特則'], str(_res['dead']))
 check('conflicts: 前提が両立しない例外を、働く場面のない例外として示す', _res['idle_prio'] == [('未成年', '成年', True)], str(_res['idle_prio']))
@@ -911,5 +915,19 @@ for _f in sorted(os.listdir(EX)):
             _bad.append(_f)
 check('lint: 例には循環した定義がない（言い換え・不成立の規則を誤って輪と数えない）', not _bad, str(_bad))
 
+# --- シナリオの期待の表示: 書いたとおりの文言と、読んだリテラル
+_th = theory(os.path.join(EX, 'sublease_scenarios.mext'))
+_l = core.lit_from_text(_th, '甲は本件賃貸借を解除できる')
+check('scenarios: 期待は書いたとおりに示し、読んだリテラルが違えば添える',
+      _scn.expect_cell(_th, '!', _l, '!"甲は本件賃貸借を解除できる"').startswith('`!"甲は本件賃貸借を解除できる"`（`!"甲は本件賃貸借を解除できる〔本件賃貸借〕"` と読んだ')
+      and _scn.expect_cell(_th, '-', _l, '-"甲は本件賃貸借を解除できる〔本件賃貸借〕"') == '`-"甲は本件賃貸借を解除できる〔本件賃貸借〕"`',
+      _scn.expect_cell(_th, '!', _l, '!"甲は本件賃貸借を解除できる"'))
+
+# --- 構文チェッカ: $ラベル@評価 のエラーは ($ラベル)@評価 を勧める
+from mext import matcha_check as _mc
+_, _dg, _ = _mc.check_text('#前 <= 本件: (\n    「要件」 <= 事実A\n) >> 前の結論 as 前\n#後 <= 本件: (\n    「受ける」 <= $前@重い評価\n) >> 後の結論 as 後\n')
+check('matcha_check: $ラベル@評価 のエラーに ($ラベル)@評価 の書き方を添える', any('($ラベル)@評価' in str(d) for d in _dg), str([str(d) for d in _dg]))
+_, _dg, _ = _mc.check_text('#前 <= 本件: (\n    「要件」 <= 事実A\n) >> 前の結論 as 前\n#後 <= 本件: (\n    「受ける」 <= ($前)@重い評価\n) >> 後の結論 as 後\n')
+check('matcha_check: ($ラベル)@評価 は通る', not [d for d in _dg if d.level == 'error'], str([str(d) for d in _dg]))
 print(f'失敗 {fail} 件')
 sys.exit(1 if fail else 0)

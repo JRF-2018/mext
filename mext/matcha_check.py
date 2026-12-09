@@ -481,10 +481,10 @@ class Parser:
                         break
                     q -= 1
                 if not hint and t.value == '@' and self.p > 0 and self.toks[self.p - 1].type == 'REF':
-                    hint = _t('（$ラベル には @評価 を付けられない。参照した主張の結論を要件として並べるなら $ラベル だけを書く。'
-                              'その結論をさらに評価するなら、結論の文を事実として書いて @評価 を付けるか、要件 %… <= 事実@評価 を別に立てる）',
-                              ' ($label cannot take @evaluation. To use the referenced conclusion as a requirement, write $label alone. '
-                              'To evaluate it further, write the conclusion as a fact with @evaluation, or add a requirement %… <= fact@evaluation)')
+                    hint = _t('（$ラベル には直接 @評価 を付けられない。参照した主張を要件として並べるなら $ラベル だけを書く。'
+                              '参照した主張から一つの判断で次の要件を導くなら、括弧で囲んで %要件 <= ($ラベル)@評価 と書く）',
+                              ' ($label cannot take @evaluation directly. To use the referenced claim as a requirement, write $label alone. '
+                              'To derive the next requirement from it by a judgment, wrap it in parentheses: %requirement <= ($label)@evaluation)')
                 self.err(t, _t('{v} を受け取れる要素が直前にありません{h}', 'no preceding element can take {v}{h}', v=t.value, h=hint))
                 self.adv()
                 continue
