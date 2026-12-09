@@ -1,0 +1,85 @@
+@mext 1
+theory: open_norms.matcha
+source: open_norms.matcha sha256=2cc3895acf0b7e32
+; MEXT: Matcha EXTension notation。書式は mext の docs/mext.md（スキルでは references/mext.md）を参照。
+
+[ai]
+same "特則／「本人が成年である」" "成年／「本人が成年である」" ; 同じ要件
+same "特則／「本人が未成年である」" "未成年／「本人が未成年である」" ; 同じ要件
+neg "特則／「本人が成年である」" "特則／「本人が未成年である」" ; 成年と未成年は排反
+; AI（または人）の判断。各行の ; 以降に理由を書く。
+;   文言は "…" で囲む（文言に " を含むなら '…' で囲むか、\" と書く）
+;   same "代表の文言" "同じ意味の文言"
+;   neg  "文言A" "文言B"        … B は A の否定
+;   failure "文言" / effect "文言" … 結論を「不成立からの帰結」「成立の効果」と読む
+;   review "事実@評価" ok|doubtful|reject
+;   concern 名 "前提" "前提" …    … 内容の上で一つの争点を共有する前提（感度分析でまとめて外す）
+;   distinct "前提" "前提" …      … 内容の上で互いに独立な前提
+;   connective "主張のラベルか要件の文言" 明示|読み … 結び方（AND/OR）が原文に明示されているか
+;   fact-kind "事実" 記述|仮定|確認済み|著者の主張 … W の事実の種別
+;   supplied "前提" …              … 原文になく、書き起こした者が補った前提
+
+[extra]
+;   fact "文言" / rule "a" & "b" -> "c" / default 名: "a" : "b" / "b" / priority 名1 > 名2
+
+[claimed]
+;   E1*: "文言", -"文言"   … 検証したい Extension（* は preferred であることも主張）
+
+; ===== ここから下は mext.py が自動生成（手で直さない） =====
+[atoms]
+k1     claim  "#原則 [原則]"  ; L2
+f1     fact   "本件提供"  ; L2,L5,L8,L11,L15,L18
+r1     req    "原則／「個人データの第三者提供」"  ; L3
+c1     concl  "提供できる〔本件提供〕"  ; L4,L7,L10,L14
+k2     claim  "#同意 [同意]"  ; L5
+r2     req    "同意／「本人の同意」"  ; L6
+k3     claim  "#公益 [公益]"  ; L8
+r3     req    "公益／「人の生命の保護に必要」"  ; L9
+k4     claim  "#両立しない要件 [特則]"  ; L11
+r4     req    "特則／「本人が成年である」"  ; L12,L13,L16,L19
+x1     aux    "（L11 AND/2 #1）"  ; L11
+k5     claim  "#成年の原則 [成年]"  ; L15
+c2     concl  "本人が契約できる〔本件提供〕"  ; L17,L20
+k6     claim  "#未成年の例外 [未成年]"  ; L18
+ab1    ab     "ab(原則)"
+ab2    ab     "ab(成年)"
+
+[W]
+f1
+
+[rules]
+r1: -r1 -> -k1  ; L2 要件の否定による主張 原則 の不成立
+r2: -r2 -> -k2  ; L5 要件の否定による主張 同意 の不成立
+r3: -r3 -> -k3  ; L8 要件の否定による主張 公益 の不成立
+r4: r4 & -r4 -> x1  ; AND
+r5: -r4 -> -x1  ; AND（必要条件の否定）
+r6: r4 -> -x1  ; AND（必要条件の否定）
+r7: -x1 -> -k4  ; L11 要件の否定による主張 特則 の不成立
+r8: -r4 -> -k5  ; L15 要件の否定による主張 成年 の不成立
+r9: r4 -> -k6  ; L18 要件の否定による主張 未成年 の不成立
+
+[defaults]
+原則: f1, r1 : k1, -c1, -ab1 / k1, -c1  ; claim L2 主張
+同意: f1, r2 : k2, c1 / k2, c1, ab1  ; claim L5 主張
+公益: f1, r3 : k3, c1 / k3, c1  ; claim L8 主張
+特則: f1, x1 : k4, -c1 / k4, -c1  ; claim L11 主張
+成年: f1, r4 : k5, c2, -ab2 / k5, c2  ; claim L15 主張
+未成年: f1, -r4 : k6, -c2 / k6, -c2, ab2  ; claim L18 主張
+
+[priority]
+同意 > 原則
+未成年 > 成年
+
+[extensions]
+; 衝突しうるデフォルト: なし
+E1 preferred:
+  generating: 
+  literals: f1
+
+[marks]
+
+[summary]
+extensions: 1 (preferred: 1)
+skeptical: （主張・結論はなし）
+credulous: （主張・結論はなし）
+; 検証の範囲: 評価 0 個（未審査 0・ok 0・doubtful 0・reject 0。doubtful と未審査の評価も推論を止めない）。最終的な結論 4 個のうち、成り立つもの 0 個、理論の中に対立する命題（否定）がないもの 0 個。

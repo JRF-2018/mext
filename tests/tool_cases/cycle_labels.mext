@@ -1,0 +1,72 @@
+@mext 1
+theory: cycle_labels.matcha
+source: cycle_labels.matcha sha256=4cca1a068ea8d842
+; MEXT: Matcha EXTension notation。書式は mext の docs/mext.md（スキルでは references/mext.md）を参照。
+
+[ai]
+; AI（または人）の判断。各行の ; 以降に理由を書く。
+;   文言は "…" で囲む（文言に " を含むなら '…' で囲むか、\" と書く）
+;   same "代表の文言" "同じ意味の文言"
+;   neg  "文言A" "文言B"        … B は A の否定
+;   failure "文言" / effect "文言" … 結論を「不成立からの帰結」「成立の効果」と読む
+;   review "事実@評価" ok|doubtful|reject
+;   concern 名 "前提" "前提" …    … 内容の上で一つの争点を共有する前提（感度分析でまとめて外す）
+;   distinct "前提" "前提" …      … 内容の上で互いに独立な前提
+;   connective "主張のラベルか要件の文言" 明示|読み … 結び方（AND/OR）が原文に明示されているか
+;   fact-kind "事実" 記述|仮定|確認済み|著者の主張 … W の事実の種別
+;   supplied "前提" …              … 原文になく、書き起こした者が補った前提
+
+[extra]
+;   fact "文言" / rule "a" & "b" -> "c" / default 名: "a" : "b" / "b" / priority 名1 > 名2
+
+[claimed]
+;   E1*: "文言", -"文言"   … 検証したい Extension（* は preferred であることも主張）
+
+; ===== ここから下は mext.py が自動生成（手で直さない） =====
+[atoms]
+k1     claim  "#甲 [甲]"  ; L1
+f1     fact   "本件"  ; L1,L4,L7
+r1     req    "甲／$乙"  ; L2
+c1     concl  "甲の効果〔本件〕"  ; L3
+k2     claim  "#乙 [乙]"  ; L4
+r2     req    "乙／$甲"  ; L5
+c2     concl  "乙の効果〔本件〕"  ; L6
+k3     claim  "#丙 [丙]"  ; L7
+r3     req    "丙／「普通の要件」"  ; L8
+f2     fact   "事実がある"  ; L8
+c3     concl  "丙の効果〔本件〕"  ; L9
+
+[W]
+f1, f2
+
+[rules]
+r1: -r1 -> -k1  ; L1 要件の否定による主張 甲 の不成立
+r2: -r2 -> -k2  ; L4 要件の否定による主張 乙 の不成立
+r3: f2 -> r3  ; L8 「普通の要件」
+r4: -f2 -> -r3  ; L8 「普通の要件」（必要条件の否定）
+r5: -r3 -> -k3  ; L7 要件の否定による主張 丙 の不成立
+r6: k2 -> r1  ; L2 $乙 の参照
+r7: -k2 -> -r1  ; L2 $乙 の参照（必要条件の否定）
+r8: k1 -> r2  ; L5 $甲 の参照
+r9: -k1 -> -r2  ; L5 $甲 の参照（必要条件の否定）
+
+[defaults]
+甲: f1, r1 : k1, c1 / k1, c1  ; claim L1 主張
+乙: f1, r2 : k2, c2 / k2, c2  ; claim L4 主張
+丙: f1, r3 : k3, c3 / k3, c3  ; claim L7 主張
+
+[priority]
+
+[extensions]
+; 衝突しうるデフォルト: なし
+E1 preferred:
+  generating: 丙
+  literals: f1, k3, r3, f2, c3
+
+[marks]
+
+[summary]
+extensions: 1 (preferred: 1)
+skeptical: k3, c3
+credulous: k3, c3
+; 検証の範囲: 評価 0 個（未審査 0・ok 0・doubtful 0・reject 0。doubtful と未審査の評価も推論を止めない）。評価のないあてはめ 1 個（確定規則として読まれる。review あり 0: ok 0・doubtful 0・reject 0）。最終的な結論 1 個のうち、成り立つもの 1 個、理論の中に対立する命題（否定）がないもの 1 個（これらは、反対の根拠に勝ったのではなく、反対の根拠が書かれていないだけである）。

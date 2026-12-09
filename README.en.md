@@ -120,6 +120,9 @@ mext lean examples/tweety.mext                    # Lean proof (checkable with l
 mext summary X.mext                               # one-screen summary: final conclusions, decisive premises, points of contention, scope
 mext sensitivity X.mext                           # sensitivity: which premises a conclusion depends on
 mext connectives X.mext                           # sensitivity to AND / OR
+mext scenarios examples/sublease_scenarios.mext   # run several cases ([scenario]) on one set of norms and check expectations
+mext scenarios NEW.mext --against OLD.mext        # run the same cases on an old transcription too (regression check for amendments)
+mext conflicts X.mext                             # with the facts left open, search for unresolved conflicts, vacuous claims, idle exceptions
 mext lint X.mext                                  # coarseness of the transcription
 mext audit X.mext                                 # gaps in the analysis procedure (✓ / ✗ / －)
 mext snapshot X.mext && (edit X.matcha) && mext solve X.mext && mext diff X.v1.mext X.mext
@@ -135,6 +138,7 @@ mext compare --init A.mext B.mext -o A.vs.B.compare && (write [match]) && mext c
 - **concern / distinct** in `[ai]` record whether several paths to the same conclusion share one weakness or are independent grounds; sensitivity and summary use them.
 - **supplied** in `[ai]` records premises not in the source; summary warns when a conclusion depends on them.
 - **compare** sets two readings of the same document side by side. Their atoms are worded differently (possibly in different languages), so an AI or a person writes which conclusions and premises correspond in `[match]` of the comparison file, with reasons; the tool compares each pair: status, decisive premises, shared decisive premises, dependence on supplied premises, connectives, independent paths. Identical texts are matched automatically. Given a criteria document (`criteria:`), it checks the form of a verdict (`A > B` etc.) that an AI or a person writes in `[verdict]` (it does not make the verdict itself).
+- **scenarios / conflicts** are for texts such as statutes, where the norms stay fixed and the facts change from case to case. Write the facts and the expectations (`expect`) of each case in a `[scenario name]` section of the `.mext`; `scenarios` tabulates the consequences of each case and whether the expectations hold (test cases for a provision). With `--against`, the same cases are run on an old transcription, to see whether an amendment changes consequences it did not mean to change. `conflicts` leaves the facts open and reports, with the range searched, minimal sets of facts under which a conclusion and its negation split because no priority decides, claims that can never apply (vacuous conditions), and exceptions that never come into play. lint also reports cycles of claims that only support each other (circular definitions).
 - **diff** matches atoms by text, not by number, so you can see which conclusions turned, which dependencies changed, and which reviews no longer apply after a revision.
 
 In Claude Code (installed as a plugin, the plugin name is a namespace):
@@ -174,6 +178,8 @@ Pitfalls in English text: a line ending in "… as drivers" is read as a label (
 - `mext lean --import-spec MODULE` writes proofs that go on to `Mext.ReiterExtension T E` via the soundness theorem.
 - For theories with priorities, preferred Extensions also get a certificate listing all generating defaults in an order that meets the priority condition, checked by `checkPref`. The soundness theorem `Mext.checkPref_sound` gives that E is a Reiter Extension and is generated respecting the priorities (`Mext.PreferredGen`, the definition of preferred in docs/mext.md stated as a Prop). mext supplies the transitive closure of the priorities, and Lean checks that it contains the given priorities and is transitively closed.
 - What this shows is that each enumerated set is an Extension and that those reported as preferred are preferred (soundness). That the enumeration is complete, and that those reported as not preferred are indeed not preferred, rest on mext's algorithms.
+- `mext lean --scenario NAME` proves the Extensions of the theory under that scenario.
+- **Not “writing the law in Lean”**: mext proves the *results of reasoning* (that the listed sets are Extensions) in Lean; it does not write the law itself in Lean. It does not check the structure of a code or the existence of cross-references, nor prove that two computations agree on every input. Conversely, it computes the results of reasoning with exceptions and priorities deterministically and shows what they depend on. See the table in [docs/mext.md](docs/mext.md) §6 (Japanese).
 
 ## Tests
 

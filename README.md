@@ -119,6 +119,9 @@ mext summary examples/sublease.mext               # 一画面の要約: 最終�
 mext sensitivity examples/sublease.mext           # 感度分析: 結論ごとに、どの前提を外すと成り立たなくなるか
 mext lint examples/sublease.mext                  # 書き起こしの粗さの検査
 mext connectives examples/sublease.mext           # 結び方の感度: AND / OR を入れ替えると何が変わるか
+mext scenarios examples/sublease_scenarios.mext   # 一つの規範に複数の事例（[scenario]）をかけ、期待の成否を表にする
+mext scenarios NEW.mext --against OLD.mext        # 同じ事例を旧い書き起こしにもかけ、帰結の変化を示す（改正の回帰検査）
+mext conflicts X.mext                             # 事実を開いたまま、解消されない衝突・働きえない主張・働かない例外を探す
 mext audit X.mext                                 # 分析の手順の抜けの点検（✓ / ✗ / －）
 mext changed X.check.mext                         # 書き起こしの後に .matcha やメモが変わったか
 mext snapshot X.mext && （X.matcha を直す） && mext solve X.mext && mext diff X.v1.mext X.mext
@@ -135,6 +138,7 @@ mext compare --init A.mext B.mext -o A.vs.B.compare && （[match] を書く） &
 - **summary** は、最終的な結論ごとの成否・対立する命題の有無・決め手になる前提と、争点（結論が依存している doubtful の評価）を一画面にまとめる。全表と全導出への入口である。
 - **lint** は、同語反復の評価（`%A <= 事実@A`）、結論の文言の書き写し、立証の手段のない要件など、書き起こしの粗さを知らせる。
 - **compare** は、同じ文書の二つの読みを比べる。原子の文言は読みごとに違う（言語が違うこともある）ので、どの結論・前提が対応するかは AI か人が比較のファイルの `[match]` に理由つきで書き、道具は対応ごとに成否・決め手・共通の決め手・補った前提への依存・結び方・独立した経路を比べる。文言が同じものは自動で対応づける。基準の文書（`criteria:`）を与えると、AI か人が `[verdict]` に書いた判定（`A > B` など）の形式を検査する（判定そのものはしない）。
+- **scenarios / conflicts** は、法令の条文のように「規範は一つで、事実は事例ごとに変わる」ものの検査に使う。`.mext` の `[scenario 名前]` に事例ごとの事実と期待（`expect`）を書くと、`scenarios` が事例ごとの帰結と期待の成否を表にする（条文のテストケース）。`--against` で同じ事例を旧い書き起こしにもかけると、改正が意図しない帰結の変化を持ち込んでいないかを見られる。`conflicts` は、事実を開いたまま、結論とその否定が優先で決まらずに分かれる極小の事実の組、どんな事実でも働かない主張（空の条件）、働く場面のない例外を、探した範囲とともに示す。lint は、互いを根拠にしあうだけの主張の輪（循環した定義）も知らせる。
 - **diff** は、原子を番号ではなく文言で対応づけて比べる。書き起こしを直すと原子の番号や行番号がずれるので、普通の diff では、論証の何が変わったか（どの結論が否定に転じたか、何に依存するようになったか、どの審査が外れたか）が読めないためである。
 
 Claude Code では次のように使う。プラグインとして入れた場合は、プラグイン名の名前空間が付く。
@@ -179,6 +183,8 @@ Claude Code では次のように使う。プラグインとして入れた場�
 - `mext lean --import-spec MODULE` とすると、その健全性定理を使って `Mext.ReiterExtension T E` まで示すファイルを出力する。
 - 優先順位のある理論では、preferred の Extension について、すべての生成デフォルトを優先の条件を満たす順に並べた証明書も出し、`checkPref` で確かめる。健全性定理 `Mext.checkPref_sound` で、E が Reiter の Extension であり、かつ優先順位を尊重して生成される（`Mext.PreferredGen`。docs/mext.md の preferred の定義をそのまま Prop にしたもの）ことが従う。優先順位の推移的な閉包は mext が渡すが、Lean はそれが元の優先順位を含み、推移的に閉じていることも確かめる。
 - 示せるのは、列挙された各集合が Extension であること、preferred とされたものが preferred であること（健全性）である。列挙に漏れがないこと（完全性）と、preferred でないとされたものが本当に preferred でないことは、mext のアルゴリズムに依存する。
+- `mext lean --scenario 名前` は、そのシナリオの事実の組をかけた理論について証明を出す。
+- **「法令を Lean で書く」こととの違い**: mext は推論の結果（挙げた集合が Extension であること）を Lean で証明するのであって、法令そのものを Lean で書くのではない。条文の構造・参照の存在の検査や、計算の同値のすべての入力についての証明は扱わない。逆に、例外・優先を含む推論の結果を決定的に出し、それが何に依存するかを示す。対照表は [docs/mext.md](docs/mext.md) §6。
 
 ## テスト
 

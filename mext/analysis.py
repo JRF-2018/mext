@@ -1301,9 +1301,81 @@ def lint(th, mf, exts=None, pref=None):
                         _t('[ai] connective の宛先「{x}」が、二つ以上を並べたどの箇所にも当たらない（効いていない）。'
                            '主張のラベル、要件・論点の文言、または L行番号で指す', '[ai] connective target “{x}” matches no place that combines two or more items '
                            '(it has no effect). Use a claim label, a requirement or issue text, or L<line>', x=t)))
+    # 循環した定義: 互いを根拠にしあうだけで、外から導く道のない原子の輪（決して導かれず、黙って「成り立たない」に落ちる）
+    for cyc in unfounded_cycles(th):
+        lines = sorted({ln for a in cyc for ln in th.by_id[abs(a)].lines})
+        names = [th.by_id[abs(a)].text for a in cyc if th.by_id[abs(a)].kind != 'aux'] or [th.by_id[abs(a)].text for a in cyc]
+        out.append((W, join(str(x) for x in lines[:6]) or '-', '循環した定義',
+                    _t('{x} は互いを根拠にしあうだけで、ほかの事実や要件から導く道がない。どんな事実のもとでも成り立たず、'
+                       'それを要件とする主張は黙って働かない。言い換え（%定義）・要件の木・主張の連鎖（$ラベル）の循環を断ち、'
+                       'どれかを事実か別の要件に結びつける',
+                       '{x} only support each other and cannot be derived from any other fact or requirement. They never hold under any facts, and '
+                       'claims requiring them silently fail. Break the cycle of paraphrases (%definitions), requirement trees or claim chains '
+                       '($labels) and connect one of them to a fact or another requirement', x=join(q(n) for n in names[:5]))))
     for e in mf.errs:
         out.append((W, '[ai]', '効いていない判断', e))
     return out
+
+
+def unfounded_cycles(th):
+    """どんな事実の組からも導けない（正当化を無視しても届かない）リテラルのうち、互いに導きあう輪（強連結成分）"""
+    try:
+        from . import scenarios as scn
+    except ImportError:
+        import scenarios as scn  # noqa: E402
+    leaves = [x for a in scn.open_leaves(th) for x in (a, -a)]
+    up = scn.reach(th, list(th.W) + leaves)
+    derivs = [(r.body, [r.head]) for r in th.rules] + [(d.pre, d.concl) for d in th.defaults.values()]
+    g = {}
+    for body, heads in derivs:
+        for h in heads:
+            if h in up:
+                continue
+            for b in body:
+                if b not in up:
+                    g.setdefault(b, set()).add(h)
+    # Tarjan の強連結成分
+    index, low, stack, on, out, cnt = {}, {}, [], set(), [], [0]
+
+    def visit(v):
+        index[v] = low[v] = cnt[0]
+        cnt[0] += 1
+        stack.append(v)
+        on.add(v)
+        for w in g.get(v, ()):
+            if w not in index:
+                visit(w)
+                low[v] = min(low[v], low[w])
+            elif w in on:
+                low[v] = min(low[v], index[w])
+        if low[v] == index[v]:
+            comp = []
+            while True:
+                w = stack.pop()
+                on.discard(w)
+                comp.append(w)
+                if w == v:
+                    break
+            if len(comp) > 1 or v in g.get(v, ()):
+                out.append(sorted(comp, key=abs))
+    import sys
+    old = sys.getrecursionlimit()
+    sys.setrecursionlimit(max(old, 10000))
+    try:
+        for v in list(g):
+            if v not in index:
+                visit(v)
+    finally:
+        sys.setrecursionlimit(old)
+    # 肯定のリテラルの輪だけを示す（否定の側の輪は、同じ輪の裏返しであることが多い）
+    seen, res = set(), []
+    for c in out:
+        key = frozenset(abs(x) for x in c)
+        if key in seen or all(x < 0 for x in c):
+            continue
+        seen.add(key)
+        res.append([x for x in c if x > 0] or c)
+    return res
 
 
 SRC_DECL = re.compile(r'^\s*//\s*(?:原文|Source document|Source text|Source file|Original text|Original|Source)\s*[:：]\s*(\S+?\.(?:md|txt|html?))\b', re.I)
@@ -1628,6 +1700,16 @@ def audit(path):
             _t('信憑的 {a}/{n}、懐疑的 {b}/{n}（外れた予測も記録として残す。外れた理由をレポートに書く）',
               'credulous {a}/{n}, skeptical {b}/{n} (keep failed predictions; explain them in the report)',
               a=sum(ok for _, ok, _ in v1), b=sum(ok for _, ok, _ in v2), n=len(v1)))
+    # シナリオの期待
+    if mf.scenarios:
+        try:
+            from . import scenarios as scn
+        except ImportError:
+            import scenarios as scn  # noqa: E402
+        srows = scn.run(th, mf)
+        bad = [r['sc']['name'] for r in srows if r['errs'] or not all(x[4] for x in r['expects'])]
+        add(not bad, _t('シナリオの期待（[scenario]）', 'scenario expectations ([scenario])'),
+            _t('{n} 個のうち外れたもの {b} 個', '{b} of {n} failed', n=len(srows), b=len(bad)) + (' (' + join(bad) + ')' if bad else ''))
     # 出力のファイル
     for suf, item in (('.summary.md', 'summary'), ('.sensitivity.md', 'sensitivity'), ('.connectives.md', 'connectives'),
                       (('.mext-analysis.md', '.report.md'), _t('レポート', 'report'))):

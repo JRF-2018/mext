@@ -1046,21 +1046,27 @@ def w_conflict_text(th):
               p=pairs, m=_t(' ほか {n} 組', ' and {n} more', n=len(wc) - 3) if len(wc) > 3 else '')
 
 
-def scope(th, exts, pref):
-    """検証の範囲: 結果の見栄えが、実際に検証した範囲より強く見えないようにするための数"""
-    st = list(getattr(th, 'eval_status', {}).values())
-    sk, _ = summarize(th, exts, pref)
-    finals = final_conclusions(th)
-    fk = getattr(th, 'fact_kinds', {})
+def claim_targets(th):
+    """主張の対象（<= の右）の文言の集合。対象は W に入るが、事実ではなく、何についての主張かの表示"""
     targets = set()
     for doc in getattr(th, 'docs', []) or []:
         stack = [doc]
         while stack:
             n = stack.pop()
             if n.kind == 'claim' and n.facts is not None and n.facts.kind == 'fact':
-                targets.add(n.facts.head)      # 主張の対象（<= の右）は事実ではなく、何についての主張かの表示
+                targets.add(n.facts.head)
             stack += [getattr(n, k) for k in ('facts', 'body', 'reason', 'norm', 'application') if getattr(n, k, None) is not None]
             stack += list(getattr(n, 'items', []) or [])
+    return targets
+
+
+def scope(th, exts, pref):
+    """検証の範囲: 結果の見栄えが、実際に検証した範囲より強く見えないようにするための数"""
+    st = list(getattr(th, 'eval_status', {}).values())
+    sk, _ = summarize(th, exts, pref)
+    finals = final_conclusions(th)
+    fk = getattr(th, 'fact_kinds', {})
+    targets = claim_targets(th)
     wf = [th.by_id[abs(l)].text for l in th.W if th.by_id[abs(l)].text not in targets]
     facts = {k: sum(1 for t in wf if fk.get(t, (None,))[0] == k) for k in FACT_KINDS}
     facts['未分類'] = sum(1 for t in wf if t not in fk)
@@ -1135,6 +1141,7 @@ class MextFile:
         self.ext_claims = []    # [claimed] に書かれた Extension（検証用）: (名前, preferred?, 文言集合)
         self.claimed_lines = []
         self.sources = {}       # source: 行に記録したファイル -> ハッシュ値
+        self.scenarios = []     # [scenario 名前] の節: {'name', 'line', 'head', 'lines': [(行番号, 行)]}
         self.errs = []
 
     def load(self):
@@ -1146,6 +1153,11 @@ class MextFile:
             m = re.match(r'^\[(\w+)\]\s*$', ln.strip())
             if m:
                 sec = m.group(1)
+                continue
+            ms = re.match(r'^\[scenario\s+(.+?)\s*\]\s*(;.*)?$', ln.strip())
+            if ms:
+                sec = 'scenario'
+                self.scenarios.append({'name': ms.group(1), 'line': i, 'head': ln.rstrip(), 'lines': []})
                 continue
             if sec is None:
                 self.header.append(ln)
@@ -1165,6 +1177,8 @@ class MextFile:
             elif sec == 'claimed':
                 self.claimed_lines.append(ln)
                 self.parse_claimed(i, ln)
+            elif sec == 'scenario':
+                self.scenarios[-1]['lines'].append((i, ln))
         return self
 
     def parse_claimed(self, i, ln):
@@ -1374,6 +1388,8 @@ def write_mext(mf, th, exts, pref, conflicting, diags):
     parts += [ln for ln in mf.claimed_lines if ln.strip()] or \
              [_t('; （検証したい Extension を 名前[*]: "文言", -"文言", !"文言" の形で書く。* は preferred）',
                  '; (write Extensions to verify as name[*]: "text", -"text", !"text"; * means preferred)')]
+    for sc in mf.scenarios:
+        parts += ['', sc['head']] + [ln for _, ln in sc['lines'] if ln.strip()]
     parts += ['', render_generated(th, exts, pref, conflicting, diags)]
     with open(mf.path, 'w', encoding='utf-8') as f:
         f.write('\n'.join(parts))
@@ -1621,9 +1637,28 @@ def report_md(th, exts, pref, conflicting):
     return '\n'.join(o)
 
 
+def scenario_theory(mf, th, name):
+    """[scenario 名前] の事実の組をかけた理論（explain・lean の --scenario）"""
+    try:
+        from . import scenarios
+    except ImportError:
+        import scenarios          # noqa: E402
+    sc = next((x for x in mf.scenarios if x['name'] == name), None)
+    if sc is None:
+        raise SystemExit(_t('シナリオ「{n}」がありません（あるもの: {a}）', 'no scenario “{n}” (available: {a})',
+                            n=name, a=', '.join(x['name'] for x in mf.scenarios) or '-'))
+    errs = []
+    t, _ = scenarios.apply(th, sc, errs)
+    if errs:
+        raise SystemExit('\n'.join(errs))
+    return t
+
+
 def cmd_explain(args):
     mf = MextFile(args.file).load()
     th, _ = build(mf)
+    if getattr(args, 'scenario', None):
+        th = scenario_theory(mf, th, args.scenario)
     exts, pref, _ = solve(th)
     idx = int(args.ext.lstrip('E')) - 1
     if not 0 <= idx < len(exts):
@@ -1741,10 +1776,18 @@ def explain_lines(th, l, E, depth=0, seen=None, depth_limit=8):
 def cmd_lean(args):
     mf = MextFile(args.file).load()
     th, _ = build(mf)
+    if getattr(args, 'scenario', None):
+        th = scenario_theory(mf, th, args.scenario)
     exts, pref, _ = solve(th)
-    ns = args.namespace or re.sub(r'\W', '_', os.path.splitext(os.path.basename(args.file))[0]).capitalize()
+    stem = os.path.splitext(os.path.basename(args.file))[0]
+    if getattr(args, 'scenario', None):
+        # シナリオごとに別の名前空間にする（Lean の識別子に使えない文字を含む名前なら、シナリオの番号で）
+        sname = args.scenario if re.fullmatch(r'[A-Za-z0-9_]+', args.scenario) else \
+            'scenario' + str(1 + [x['name'] for x in mf.scenarios].index(args.scenario))
+        stem += '_' + sname
+    ns = args.namespace or re.sub(r'\W', '_', stem).capitalize()
     src = lean_source(th, exts, ns, os.path.basename(args.file), import_spec=args.import_spec)
-    out = args.output or os.path.splitext(args.file)[0] + '.lean'
+    out = args.output or (os.path.splitext(args.file)[0] + (f'.scenario-{re.sub(r"[^\w-]", "_", args.scenario)}' if getattr(args, 'scenario', None) else '') + '.lean')
     with open(out, 'w', encoding='utf-8') as f:
         f.write(src)
     print(_t('{o} を書き出しました', 'wrote {o}', o=out))
@@ -2044,6 +2087,7 @@ def main(argv=None):
     p.add_argument('ext')
     p.add_argument('literal')
     p.add_argument('--depth', type=int, default=8, help='たどる深さの上限 / depth limit')
+    p.add_argument('--scenario', help='[scenario 名前] の事実の組をかけて説明する / explain under a scenario')
     p.add_argument('-o', '--output')
     p = sub.add_parser('lean')
     p.add_argument('file')
@@ -2052,13 +2096,16 @@ def main(argv=None):
                         'lean/MextSpec.lean）を import し、ReiterExtension も示す')
     p.add_argument('-o', '--output')
     p.add_argument('--namespace')
+    p.add_argument('--scenario', help='[scenario 名前] の事実の組をかけた理論の証明を出す / prove the Extensions under a scenario')
     try:
-        from . import analysis, compare
+        from . import analysis, compare, scenarios
     except ImportError:          # パッケージとしてではなく直接実行された場合
         import analysis          # noqa: E402
         import compare           # noqa: E402
+        import scenarios         # noqa: E402
     more = analysis.add_parsers(sub)
     more.update(compare.add_parsers(sub))
+    more.update(scenarios.add_parsers(sub))
     for sp in sub.choices.values():
         sp.add_argument('--lang', choices=['ja', 'en'], help='出力の言語（既定は環境変数 MEXT_LANG、なければ ja） / output language')
     args = ap.parse_args(argv)

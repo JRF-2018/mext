@@ -1,0 +1,83 @@
+@mext 1
+theory: sublease_old.matcha
+source: sublease_old.matcha sha256=0372915aed138248
+; MEXT: Matcha EXTension notation。書式は mext の docs/mext.md（スキルでは references/mext.md）を参照。
+
+[ai]
+; AI（または人）の判断。各行の ; 以降に理由を書く。
+;   文言は "…" で囲む（文言に " を含むなら '…' で囲むか、\" と書く）
+;   same "代表の文言" "同じ意味の文言"
+;   neg  "文言A" "文言B"        … B は A の否定
+;   failure "文言" / effect "文言" … 結論を「不成立からの帰結」「成立の効果」と読む
+;   review "事実@評価" ok|doubtful|reject
+;   concern 名 "前提" "前提" …    … 内容の上で一つの争点を共有する前提（感度分析でまとめて外す）
+;   distinct "前提" "前提" …      … 内容の上で互いに独立な前提
+;   connective "主張のラベルか要件の文言" 明示|読み … 結び方（AND/OR）が原文に明示されているか
+;   fact-kind "事実" 記述|仮定|確認済み|著者の主張 … W の事実の種別
+;   supplied "前提" …              … 原文になく、書き起こした者が補った前提
+
+[extra]
+;   fact "文言" / rule "a" & "b" -> "c" / default 名: "a" : "b" / "b" / priority 名1 > 名2
+
+[claimed]
+;   E1*: "文言", -"文言"   … 検証したい Extension（* は preferred であることも主張）
+
+; ===== ここから下は mext.py が自動生成（手で直さない） =====
+[atoms]
+k1     claim  "#解除^民法612条2項 [無断転貸解除]"  ; L2
+f1     fact   "本件賃貸借"  ; L2,L8
+r1     req    "無断転貸解除／「賃借人が賃借物について権利を譲り渡し、又は賃借物を転貸」"  ; L3
+f2     fact   "乙は丙に本件建物を転貸した"  ; L3
+r2     req    "無断転貸解除／「第三者に賃借物の使用又は収益をさせた」"  ; L4
+f3     fact   "丙は本件建物で営業している"  ; L4
+r3     req    "無断転貸解除／%解除の意思表示"  ; L5
+f4     fact   "甲は乙に解除を通知した"  ; L5
+x1     aux    "（L2 AND/3 #1）"  ; L2
+c1     concl  "甲は本件賃貸借を解除できる〔本件賃貸借〕"  ; L6,L10
+k2     claim  "#承諾の抗弁^民法612条1項 [承諾]"  ; L8
+r4     req    "承諾／「賃貸人の承諾」"  ; L9
+f5     fact   "甲は転貸を口頭で承諾した"  ; L9
+ab1    ab     "ab(無断転貸解除)"
+
+[W]
+f1, f2, f3, f4, f5
+
+[rules]
+r1: f2 -> r1  ; L3 「賃借人が賃借物について権利を譲り渡し、又は賃借物を転貸」
+r2: -f2 -> -r1  ; L3 「賃借人が賃借物について権利を譲り渡し、又は賃借物を転貸」（必要条件の否定）
+r3: f3 -> r2  ; L4 「第三者に賃借物の使用又は収益をさせた」
+r4: -f3 -> -r2  ; L4 「第三者に賃借物の使用又は収益をさせた」（必要条件の否定）
+r5: f4 -> r3  ; L5 %解除の意思表示
+r6: -f4 -> -r3  ; L5 %解除の意思表示（必要条件の否定）
+r7: r1 & r2 & r3 -> x1  ; AND
+r8: -r1 -> -x1  ; AND（必要条件の否定）
+r9: -r2 -> -x1  ; AND（必要条件の否定）
+r10: -r3 -> -x1  ; AND（必要条件の否定）
+r11: -x1 -> -k1  ; L2 要件の否定による主張 無断転貸解除 の不成立
+r12: f5 -> r4  ; L9 「賃貸人の承諾」
+r13: -f5 -> -r4  ; L9 「賃貸人の承諾」（必要条件の否定）
+r14: -r4 -> -k2  ; L8 要件の否定による主張 承諾 の不成立
+
+[defaults]
+無断転貸解除: f1, x1 : k1, c1, -ab1 / k1, c1  ; claim L2 主張 ^民法612条2項
+承諾: f1, r4 : k2, -c1 / k2, -c1, ab1  ; claim L8 主張 ^民法612条1項
+
+[priority]
+承諾 > 無断転貸解除
+
+[extensions]
+; 衝突しうるデフォルト: 無断転貸解除, 承諾
+E1:
+  generating: 無断転貸解除
+  literals: k1, f1, r1, f2, r2, f3, r3, f4, x1, c1, r4, f5
+E2 preferred:
+  generating: 承諾
+  literals: f1, r1, f2, r2, f3, r3, f4, x1, -c1, k2, r4, f5, ab1
+
+[marks]
+
+[summary]
+extensions: 2 (preferred: 1)
+skeptical: -c1, k2
+credulous: -c1, k2
+; 検証の範囲: 評価 0 個（未審査 0・ok 0・doubtful 0・reject 0。doubtful と未審査の評価も推論を止めない）。評価のないあてはめ 4 個（確定規則として読まれる。review あり 0: ok 0・doubtful 0・reject 0）。最終的な結論 2 個のうち、成り立つもの 1 個、否定が成り立つもの 1 個、理論の中に対立する命題（否定）がないもの 0 個。

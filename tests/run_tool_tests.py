@@ -833,5 +833,83 @@ e = []
 _core.parse_ai_line('reviw "a@b" ok', None, 3, e)
 check('[ai] の診断: 知らない語なら、行の頭に置ける語を挙げる', len(e) == 1 and 'fact-kind のどれか' in e[0], str(e))
 
+# --- シナリオ（[scenario]）: 一つの理論に複数の事実の組をかける
+from mext import scenarios as _scn
+_mf = core.MextFile(os.path.join(EX, 'sublease_scenarios.mext')).load()
+check('scenarios: [scenario 名前] の節を読む', [x['name'] for x in _mf.scenarios][:2] == ['原文の事例', '承諾も特段の事情もない'], str(_mf.scenarios[:2]))
+_th, _ = core.build(_mf)
+_rows = _scn.run(_th, _mf)
+check('scenarios: すべての期待が当たり、誤りがない', all(x[4] for r in _rows for x in r['expects']) and not any(r['errs'] for r in _rows),
+      str([(r['sc']['name'], r['errs'], [(x[0], x[3]) for x in r['expects']]) for r in _rows]))
+_c = core.lit_from_text(_th, '甲は本件賃貸借を解除できる')
+_st = {r['sc']['name']: _scn.lit_status(_c, r['sk'], r['cr']) for r in _rows}
+check('scenarios: 抗弁の事実を外すと解除できる、通知がなければ成り立たない',
+      _st['承諾も特段の事情もない'] == 'holds' and _st['原文の事例'] == 'neg' and _st['解除の通知がない'] == 'none', str(_st))
+_e = []
+_scn.apply(_th, {'name': 'x', 'lines': [(1, 'drop "存在しない事実"'), (2, 'fact "乙は丙に本件建物を転貸した"'), (3, 'expct "a"')]}, _e)
+check('scenarios: 理論にない文言・W にない事実の drop・解釈できない行を知らせる', len(_e) == 2, str(_e))
+_md = _scn.scenarios_md(_th, _mf, _rows, 'x.mext')
+check('scenarios: 出力に表と、シナリオが証明ではないことの注がある', '| 原文の事例 |' in _md and 'すべての事実の組についての証明ではない' in _md)
+# 期待が外れると終了コード 1
+with tempfile.TemporaryDirectory() as _d:
+    shutil.copy(os.path.join(EX, 'sublease.matcha'), _d)
+    _p = os.path.join(_d, 'sublease_scenarios.mext')
+    _txt = open(os.path.join(EX, 'sublease_scenarios.mext'), encoding='utf-8').read()
+    open(_p, 'w', encoding='utf-8').write(_txt.replace('expect "甲は本件賃貸借を解除できる"', 'expect -"甲は本件賃貸借を解除できる"'))
+    with contextlib.redirect_stdout(io.StringIO()):
+        _rc = core.main(['scenarios', _p])
+    check('scenarios: 外れた期待があれば終了コード 1', _rc == 1)
+    with contextlib.redirect_stdout(io.StringIO()):
+        core.main(['solve', _p])
+    check('scenarios: solve で書き直しても [scenario] の節が残る', '[scenario 特段の事情だけある]' in open(_p, encoding='utf-8').read())
+    _mf2 = core.MextFile(_p).load()
+    _th2, _ = core.build(_mf2)
+    _t2 = core.scenario_theory(_mf2, _th2, '解除の通知がない')
+    check('scenarios: --scenario の理論は W だけが変わる', len(_t2.W) == len(_th2.W) - 3 and _t2.rules is _th2.rules)
+    with contextlib.redirect_stdout(io.StringIO()):
+        core.main(['lean', _p, '--scenario', '解除の通知がない'])
+    _lean = open(os.path.join(_d, 'sublease_scenarios.scenario-解除の通知がない.lean'), encoding='utf-8').read()
+    check('scenarios: lean --scenario は ASCII の名前空間でシナリオごとのファイルを書く', 'namespace Mext.Sublease_scenarios_scenario5' in _lean)
+# 回帰検査（--against）
+_omf = core.MextFile(os.path.join(TC, 'sublease_old.mext')).load()
+_oth, _ = core.build(_omf)
+_omf.scenarios = _mf.scenarios
+_orows = {r['sc']['name']: r for r in _scn.run(_oth, _omf, lenient=True)}
+_amd = _scn.against_md(_th, _mf, _rows, _oth, _omf, _orows, 'new.mext', 'old.mext')
+check('scenarios --against: 帰結が変わるシナリオ（判例の抗弁だけの事例）を示す',
+      '帰結が変わったシナリオ: 1 / 5' in _amd and '`-"甲は本件賃貸借を解除できる〔本件賃貸借〕"`: 成り立つ → 否定が成り立つ **←**' in _amd, _amd[:1500])
+check('scenarios --against: 旧い理論にない文言の drop は注にとどめ、新しい主張は一度だけ示す',
+      '旧い理論にない文言は飛ばした' in _amd and _amd.count('新だけ: 「#非背信性') == 1)
+
+# --- 衝突の探索（conflicts）
+_th = theory(os.path.join(TC, 'open_norms.mext'))
+_res = _scn.conflicts(_th)
+_un = [(_th.by_id[a].text, sorted(_th.by_id[abs(x)].text for x in u)) for a, u, *_ in _res['unresolved']]
+check('conflicts: 優先のない原則と別の主張の衝突を、極小の事実の組で示す',
+      _un == [('提供できる〔本件提供〕', ['公益／「人の生命の保護に必要」', '原則／「個人データの第三者提供」'])], str(_un))
+check('conflicts: 例外で解消される衝突は (a) に出さない', any(k == 'pos' for _, _, k in _res['resolved']), str(_res['resolved']))
+check('conflicts: 両立しない要件を持つ主張を、働きえない主張として示す', [d.name for d, _ in _res['dead']] == ['特則'], str(_res['dead']))
+check('conflicts: 前提が両立しない例外を、働く場面のない例外として示す', _res['idle_prio'] == [('未成年', '成年', True)], str(_res['idle_prio']))
+_th = theory(os.path.join(EX, 'sublease.mext'))
+_res = _scn.conflicts(_th)
+check('conflicts: 例外の整った例（612 条）では衝突・空の条件・働かない例外がない',
+      not _res['unresolved'] and not _res['dead'] and not _res['idle_prio'] and not _res['strict'], str(_res['unresolved']))
+_th = theory(os.path.join(EX, 'nixon.mext'))
+_res = _scn.conflicts(_th)
+check('conflicts: ニクソンの菱形は解消されない衝突として出る', len(_res['unresolved']) >= 1, str(_res['unresolved']))
+
+# --- lint: 循環した定義（$ラベルの輪）
+_th = theory(os.path.join(TC, 'cycle_labels.mext'))
+_w = [x for x in analysis.lint(_th, core.MextFile(os.path.join(TC, 'cycle_labels.mext')).load()) if x[2] == '循環した定義']
+check('lint: 主張どうしが互いを要件にする輪を、循環した定義として示す', len(_w) == 1 and '#甲 [甲]' in _w[0][3] and '丙' not in _w[0][3], str(_w))
+_bad = []
+for _f in sorted(os.listdir(EX)):
+    if _f.endswith('.mext'):
+        _p = os.path.join(EX, _f)
+        _t = theory(_p)
+        if analysis.unfounded_cycles(_t):
+            _bad.append(_f)
+check('lint: 例には循環した定義がない（言い換え・不成立の規則を誤って輪と数えない）', not _bad, str(_bad))
+
 print(f'失敗 {fail} 件')
 sys.exit(1 if fail else 0)
