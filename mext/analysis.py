@@ -1758,7 +1758,7 @@ def audit(path):
         add(not bad, _t('シナリオの期待（[scenario]）', 'scenario expectations ([scenario])'),
             _t('{n} 個のうち外れたもの {b} 個', '{b} of {n} failed', n=len(srows), b=len(bad)) + (' (' + join(bad) + ')' if bad else ''))
     # 出力のファイル
-    for suf, item in (('.summary.md', 'summary'), ('.sensitivity.md', 'sensitivity'), ('.connectives.md', 'connectives'),
+    for suf, item in (('.summary.md', 'summary'), ('.sensitivity.md', 'sensitivity'), ('.connectives.md', 'connectives'), ('.points.md', 'points'),
                       (('.mext-analysis.md', '.report.md'), _t('レポート', 'report'))):
         # レポートは、mext-analysis なら X.mext-analysis.md、matcha-default-extensions なら X.report.md
         f = next((base + x for x in (suf if isinstance(suf, tuple) else (suf,)) if os.path.exists(base + x)),

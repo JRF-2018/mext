@@ -74,7 +74,7 @@ claude plugin install mext@jrf-mext
 
 | スキル | 頼み方の例 | 入力 → 出力 |
 |---|---|---|
-| `mext-analysis`（mext分析） | 「この文書を mext分析して」 | 任意の文書 → `X.matcha`、`X.mext`、レポート `X.mext-analysis.md` |
+| `mext-analysis`（mext分析） | 「この文書を mext分析して」 | 任意の文書 → `X.matcha`、`X.mext`、レポート `X.mext-analysis.md`（冒頭に要点）、明確な誤りがあれば `X.errata.md` |
 | `matcha-analysis`（matcha分析） | 「この文書を matcha分析して」 | 任意の文書 → `X.matcha`、メモ `X.matcha.md`（原文との対応表・補った前提・落としたもの） |
 | `matcha-default-extensions` | 「X.matcha の Extension を調べて」 | `.matcha` → `X.mext`、レポート `X.report.md` |
 | `mext-compare`（読みの比較） | 「この二つの読みを比べて」 | 同じ文書の `A.mext` と `B.mext` → 比較のファイル `A.vs.B.compare`、レポート `A.vs.B.compare.md` |
@@ -122,6 +122,7 @@ mext connectives examples/sublease.mext           # 結び方の感度: AND / OR
 mext scenarios examples/sublease_scenarios.mext   # 一つの規範に複数の事例（[scenario]）をかけ、期待の成否を表にする
 mext scenarios NEW.mext --against OLD.mext        # 同じ事例を旧い書き起こしにもかけ、帰結の変化を示す（改正の回帰検査）
 mext conflicts X.mext                             # 事実を開いたまま、解消されない衝突・働きえない主張・働かない例外を探す
+mext points X.mext                                # 要点の候補（衝突・飛躍・評価しだい・補った前提しだい・空振り・働かない例外）を影響の順に
 mext audit X.mext                                 # 分析の手順の抜けの点検（✓ / ✗ / －）
 mext changed X.check.mext                         # 書き起こしの後に .matcha やメモが変わったか
 mext snapshot X.mext && （X.matcha を直す） && mext solve X.mext && mext diff X.v1.mext X.mext

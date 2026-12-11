@@ -6,7 +6,7 @@ Matcha is a formal language for legal reasoning by Taketsugu Hanafusa (花房孟
 
 ## What to read when asked
 
-- [Analyze the argument of a document ("mext分析して", "use mext to analyze this")](https://github.com/JRF-2018/mext/blob/master/skills/mext-analysis/SKILL.md): transcribe, compute Extensions, review, and write `X.mext-analysis.md`.
+- [Analyze the argument of a document ("mext分析して", "use mext to analyze this")](https://github.com/JRF-2018/mext/blob/master/skills/mext-analysis/SKILL.md): transcribe, compute Extensions, review, and write `X.mext-analysis.md` (key points first; clear errors such as wrong cross-references go to `X.errata.md`).
 - [Only transcribe a document into Matcha ("matcha分析して")](https://github.com/JRF-2018/mext/blob/master/skills/matcha-analysis/SKILL.md): `X.matcha` and the memo `X.matcha.md`. How to write Matcha, including abduction (§2.11) and dialectic (§2.12): [writing_matcha.md](https://github.com/JRF-2018/mext/blob/master/skills/matcha-analysis/references/writing_matcha.md).
 - [Check an existing .matcha file (Extensions, verification, Lean)](https://github.com/JRF-2018/mext/blob/master/skills/matcha-default-extensions/SKILL.md).
 - [Compare two readings (transcriptions) of the same document](https://github.com/JRF-2018/mext/blob/master/skills/mext-compare/SKILL.md). Given a criteria document, also judge which reading is better and record the verdict (`A > B`, `B > A`, `A = B` substantially the same, `A <> B` undecidable) in `[verdict]`; the criteria decide which verdicts are allowed, so the same skill gives "always decide" or "decide unless equal" modes. This is suited to making preference data. Template: [criteria_template.md](https://github.com/JRF-2018/mext/blob/master/skills/mext-compare/references/criteria_template.md).
@@ -18,7 +18,7 @@ Matcha is a formal language for legal reasoning by Taketsugu Hanafusa (花房孟
 ## Specifications
 
 - [docs/matcha_grammar.md](https://github.com/JRF-2018/mext/blob/master/docs/matcha_grammar.md): grammar of Matcha / Matcha-D (EBNF).
-- [docs/mext.md](https://github.com/JRF-2018/mext/blob/master/docs/mext.md): the MEXT format, translation rules, Extensions and preferred Extensions, and all commands (`solve`, `verify`, `explain`, `summary`, `sensitivity`, `lint`, `connectives`, `audit`, `diff`, `compare`, `scenarios`, `conflicts`, `lean`). §6 explains how mext differs from writing the law itself in Lean.
+- [docs/mext.md](https://github.com/JRF-2018/mext/blob/master/docs/mext.md): the MEXT format, translation rules, Extensions and preferred Extensions, and all commands (`solve`, `verify`, `explain`, `summary`, `sensitivity`, `lint`, `connectives`, `audit`, `diff`, `compare`, `scenarios`, `conflicts`, `points`, `lean`). §6 explains how mext differs from writing the law itself in Lean.
 - [How to read the outputs](https://github.com/JRF-2018/mext/blob/master/skills/matcha-default-extensions/references/reading_results.md) and [how to write `[ai]` judgments](https://github.com/JRF-2018/mext/blob/master/skills/matcha-default-extensions/references/ai_judgments.md).
 
 ## Rules for AIs

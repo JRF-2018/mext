@@ -42,17 +42,20 @@ description: 「mext分析」。任意の文書（法律の文書に限らない
    python3 -m mext summary X.mext -o X.summary.md
    python3 -m mext sensitivity X.mext -o X.sensitivity.md
    python3 -m mext connectives X.mext -o X.connectives.md
+   python3 -m mext points X.mext -o X.points.md       # 要点の候補（規範だけの書き起こしなら、主なシナリオごとに --scenario も）
    python3 -m mext verify X.mext && python3 -m mext verify --skeptical X.mext
    python3 -m mext lean X.mext        # 任意。lean があれば lean X.lean で検査する。しない場合（lean がない、時間がかかりすぎる）は、そのことと理由をレポートに書く
    ```
 
 5. **原文に戻る**: メモの「特殊化」の表（原文の一般的な規範が、論証に必要な対象すべてについて書かれているか。mext は漏れを検出しない）、summary の争点、結論を左右する結び方（読み・未記録）、補った前提に依存する結論、「独立した経路」（`concern` / `distinct` を判断する）について、原文を読み直す。判断が変われば `[ai]` を書き換え（注は `; 審査で改めた: …`）、解き直す。書き起こしの誤りに気づいたら、`snapshot` → 修正 → `solve` → `diff` で直し、メモの改訂の記録に書く（**結論のための書き直しはしない**）。試算は `X.alt-*.mext` に作る。
 6. **点検**: `python3 -m mext audit X.mext`。✗ をなくすか、なくせない理由をレポートに書く。
-7. **レポート**: `reading_results.md` を読んでから、`report_templates.md` の章立てで `X.mext-analysis.md` を書く。§0 は summary を土台にする。会話には §0 とファイルの一覧を返す。
+7. **レポート**: `reading_results.md` を読んでから、`report_templates.md` の章立てで `X.mext-analysis.md` を書く。§0 は summary を土台にする。§0.1「要点」は `X.points.md` の候補から最大 5 項目を選んで書き（選び方と言い方は `report_templates.md`）、その後に明確な誤り（`X.errata.md`、matcha分析の手順 2 で拾ったもの）の件数を一行だけ書く。会話には §0・§0.1 とファイルの一覧を返す。
 
 ## 守ること
 
 - 数字と導出は mext の出力に従う。自分の推論で上書きしない。
+- 要点では「穴」「バグ」と言い切らない。「書かれた規範だけでは決まらない」「この評価しだいで覆る」「この要件はどの事例でも効かない」の形を保ち、書き起こしの上での話であることを一行で断る。
+- 明確な誤り（存在しない条への参照、誤字など）は `X.errata.md` にまとめ、レポートの論点にしない。意図の読める誤りは意図どおりに書き起こし、意図の読めないものは解釈を要する論点として本体で扱う。
 - 原文にない主張を作らない。原文の論証を強くも弱くもしない。
 - 論証に必要な特殊化（一般的な規範の、個別の対象へのあてはめ）は、書き起こすあなたの責任で行う。mext は自動で作らず、漏れはどの検査にも現れない（`../matcha-analysis/references/writing_matcha.md` §4）。特殊化しなかった対象があれば、レポートの §2 に書く。
 - 書き起こしと審査を同じ AI がする限界を、レポートの総評で一言述べ、必要なら別の AI か人に `X.matcha` を見てもらうことを勧める。

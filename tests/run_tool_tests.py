@@ -206,6 +206,7 @@ try:
         'diff': analysis.diff_md(ef, ef, th, th, mf, mf, ('concl', 'claim')),
         'lint': ' '.join(m for _, _, _, m in analysis.lint(th, mf, exts, pref)),
         'audit': ' '.join(f'{i} {m}' for _, i, m in analysis.audit(ef)),
+        'points': (lambda pi: __import__('mext.points', fromlist=['x']).points_md(th, mf, ef, *pi))(__import__('mext.points', fromlist=['x']).collect(th, mf, ef)),
         'lean': core.lean_source(th, exts, 'English', 'english.mext') + core.lean_source(th, exts, 'English', 'english.mext', import_spec='MextSpec'),
         'checker': ' '.join(d.msg for d in matcha_check.check_text(open(os.path.join(HERE, 'corpus_neg', 'english_as.matcha'), encoding='utf-8').read())[1]),
     }
@@ -1047,5 +1048,29 @@ with tempfile.TemporaryDirectory() as _d:
     _cd = [c for c in analysis.candidates(_thd) if c.kind == 'extra']
     check('sensitivity: [extra] のデフォルトを名前と [extra] で示す', len(_cd) == 1 and '[extra]' in analysis.short(_cd[0]) and '補い' in analysis.short(_cd[0]),
           str([analysis.short(c) for c in _cd]))
+# 0.10.0: mext points（要点の候補）
+from mext import points as _pts
+_mfp, _thp, _ = analysis.load(os.path.join(EX, 'nixon.mext'))
+_pp, _ip = _pts.collect(_thp, _mfp, 'nixon.mext')
+check('points: ニクソンの衝突を一つの候補（影響 大）にまとめる', [(p.kind, p.impact) for p in _pp] == [('conflict', 3)], str([(p.kind, p.impact, p.what) for p in _pp]))
+_mfp, _thp, _ = analysis.load(os.path.join(EX, 'sublease.mext'))
+_pp, _ = _pts.collect(_thp, _mfp, 'sublease.mext')
+check('points: 独立な二つの抗弁で支えた結論には候補がない', not _pp, str([(p.kind, p.what) for p in _pp]))
+check('points: 候補がなければ「候補なし」と書く', '候補なし' in _pts.points_md(_thp, _mfp, 'sublease.mext', _pp, _ip))
+_mfp, _thp, _ = analysis.load(os.path.join(EX, 'tweety.mext'))
+_pp, _ = _pts.collect(_thp, _mfp, 'tweety.mext')
+check('points: 信憑的にも外れた予測（[claimed]）だけを論証の飛躍の候補にする', [p.where for p in _pp if p.kind == 'leap'] == ['[claimed] B'], str([(p.kind, p.where) for p in _pp]))
+with tempfile.TemporaryDirectory() as _d:
+    for _f in ('mutual_exc.matcha', 'mutual_exc.mext'):
+        shutil.copy(os.path.join(TC, _f), _d)
+    _p = os.path.join(_d, 'mutual_exc.mext')
+    _mfp, _thp, _ = analysis.load(_p)
+    _pp, _ = _pts.collect(_thp, _mfp, _p)
+    check('points: 規範だけの書き起こしでは、書かれた事実のもとで導けない結論を飛躍としない', not [p for p in _pp if p.kind == 'leap'], str([(p.kind, p.what) for p in _pp]))
+    check('points: 事実を開くと preferred のなくなる組（優先の循環）を衝突の候補にする', any(p.kind == 'conflict' for p in _pp), str([(p.kind, p.what) for p in _pp]))
+    _o = io.StringIO()
+    with contextlib.redirect_stdout(_o):
+        core.main(['points', _p, '--scenario', '両方'])
+    check('points --scenario: シナリオの事実を補った前提として扱わない', '補った前提しだい' not in _o.getvalue() and 'シナリオ「両方」' in _o.getvalue(), _o.getvalue()[:1500])
 print(f'失敗 {fail} 件')
 sys.exit(1 if fail else 0)

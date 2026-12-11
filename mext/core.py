@@ -2115,14 +2115,16 @@ def main(argv=None):
     p.add_argument('--namespace')
     p.add_argument('--scenario', help='[scenario 名前] の事実の組をかけた理論の証明を出す / prove the Extensions under a scenario')
     try:
-        from . import analysis, compare, scenarios
+        from . import analysis, compare, scenarios, points
     except ImportError:          # パッケージとしてではなく直接実行された場合
         import analysis          # noqa: E402
         import compare           # noqa: E402
         import scenarios         # noqa: E402
+        import points            # noqa: E402
     more = analysis.add_parsers(sub)
     more.update(compare.add_parsers(sub))
     more.update(scenarios.add_parsers(sub))
+    more.update(points.add_parsers(sub))
     for sp in sub.choices.values():
         sp.add_argument('--lang', choices=['ja', 'en'], help='出力の言語（既定は環境変数 MEXT_LANG、なければ ja） / output language')
     args = ap.parse_args(argv)

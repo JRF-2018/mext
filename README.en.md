@@ -80,7 +80,7 @@ The skill instructions (`SKILL.md`) are written in Japanese, but they tell the A
 
 | skill | how to ask | input → output |
 |---|---|---|
-| `mext-analysis` (mext analysis) | "Do a mext analysis of this document" | any document → `X.matcha`, `X.mext`, report `X.mext-analysis.md` |
+| `mext-analysis` (mext analysis) | "Do a mext analysis of this document" | any document → `X.matcha`, `X.mext`, report `X.mext-analysis.md` (key points first), and `X.errata.md` if there are clear errors |
 | `matcha-analysis` (matcha analysis) | "Transcribe this document into Matcha" | any document → `X.matcha`, memo `X.matcha.md` (correspondence table, supplied premises, omissions) |
 | `matcha-default-extensions` | "Check the Extensions of X.matcha" | `.matcha` → `X.mext`, report `X.report.md` |
 | `mext-compare` (comparison of readings) | "Compare these two readings" | `A.mext` and `B.mext` of the same document → comparison file `A.vs.B.compare`, report `A.vs.B.compare.md` |
@@ -123,6 +123,7 @@ mext connectives X.mext                           # sensitivity to AND / OR
 mext scenarios examples/sublease_scenarios.mext   # run several cases ([scenario]) on one set of norms and check expectations
 mext scenarios NEW.mext --against OLD.mext        # run the same cases on an old transcription too (regression check for amendments)
 mext conflicts X.mext                             # with the facts left open, search for unresolved conflicts, vacuous claims, idle exceptions
+mext points X.mext                                # candidate key points (conflicts, gaps, hinging evaluations / supplied premises, idle requirements / exceptions) by impact
 mext lint X.mext                                  # coarseness of the transcription
 mext audit X.mext                                 # gaps in the analysis procedure (✓ / ✗ / －)
 mext snapshot X.mext && (edit X.matcha) && mext solve X.mext && mext diff X.v1.mext X.mext
