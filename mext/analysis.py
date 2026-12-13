@@ -896,6 +896,36 @@ def review_note(th, c):
     return ''
 
 
+def issue_answer_lines(th, exts, pref):
+    """論点の答えの十分さ（論点ごとの「答えとして足りる」の評価。@ がなければ自動で作る）"""
+    iss = getattr(th, 'issue_status', [])
+    if not iss:
+        return []
+    LIMIT = 12
+    shown = sorted(iss, key=lambda x: ({'reject': 0, 'doubtful': 1, None: 2, 'ok': 3}.get(x['review'], 4), x['line']))[:LIMIT]
+    PE = [E for E, p in zip(exts, pref) if p and E != INCONSISTENT]
+    out = ['', _t('## 論点の答え（この理由・規範・あてはめで、問いに答えたことになるか。結論には効かない）',
+                  '## Answers to issues (do the reason, norm and application answer the question? This does not affect conclusions)'), '']
+    for x in shown:
+        q_ = x['q']
+        hold = (_t('成り立つ', 'holds') if PE and all(q_ in E for E in PE) else
+                _t('一部の Extension で成り立つ', 'holds in some Extensions') if any(q_ in E for E in PE) else _t('成り立たない', 'does not hold'))
+        st = x['review'] or _t('未審査', 'unreviewed')
+        ev = _t('@ なし（自動）', 'no @ (automatic)') if x.get('auto') else join('@' + e for _, e in x['evals'])
+        miss = (_t('。書かれていないもの: ', '. Not written: ') + join(x['missing'])) if x['missing'] else ''
+        out.append(f'- {q(x["key"])} 〔{st}〕 {ev}: ' + _t('論点の中身は{h}', 'the issue itself {h}', h=hold) + miss
+                   + (_t('。AI の理由: {w}', '. AI’s reason: {w}', w=x['note']) if x['note'] else '')
+                   + _t('（{l}）', ' ({l})', l=where(th, x['line'], x['file'])))
+    rest = len(iss) - len(shown)
+    if rest:
+        out.append(_t('- ほか {n} 個（ok のものから省いた）', '- {n} more (omitted, ok ones first)', n=rest))
+    out.append(_t('（審査は review "? 論点" ok|doubtful|reject。reject・doubtful は「答えとして足りない・疑わしい」の判断で、論点の成否と、それを使う結論は変えない。'
+                  '中身の判断を争うなら、論点の中の事実の @評価 を審査する）',
+                  '(review with review "? issue" ok|doubtful|reject. reject and doubtful mean the answer is insufficient or doubtful; they do not change the issue or conclusions using it. '
+                  'To contest the substance, review the @evaluations of facts inside the issue)'))
+    return out
+
+
 def summary_md(th, mf, path):
     exts, pref, _ = core.solve(th)
     sc = core.scope(th, exts, pref)
@@ -1039,6 +1069,7 @@ def summary_md(th, mf, path):
                        + _t('（{l}{s}）', ' ({l}{s})', l=where(th, line, af), s=(' / ' + sn) if sn else ''))
         out.append(_t('（doubtful でも推論は止まらない。争うなら、あてはめを `事実@評価` の形に書き直すと、感度分析で外せる）',
                       '(doubtful does not stop inference. To contest it, rewrite the application as `fact@evaluation` so that the sensitivity analysis can remove it)'))
+    out += issue_answer_lines(th, exts, pref)
     sj = shared_judgments(res)
     if sj:
         out += ['', _t('## 複数の経路に共通する判断', '## Judgments shared by several paths'), '']

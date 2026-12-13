@@ -573,6 +573,60 @@ try:
 finally:
     shutil.rmtree(d)
 
+# --- 要件・論点の : の後の括弧に付けた @評価（0.10.1。handoff 2026-12-13 group-eval-dropped）
+d = tempfile.mkdtemp()
+try:
+    def solve_ai(name, text, ai=''):
+        f = os.path.join(d, name + '.matcha')
+        open(f, 'w', encoding='utf-8').write(text)
+        with contextlib.redirect_stdout(io.StringIO()):
+            core.main(['init', f])
+        m = os.path.join(d, name + '.mext')
+        if ai:
+            t = open(m, encoding='utf-8').read().replace('[ai]\n', '[ai]\n' + ai + '\n', 1)
+            open(m, 'w', encoding='utf-8').write(t)
+        th = theory(m)
+        exts, pref, _ = core.solve(th)
+        sk, _ = core.summarize(th, exts, pref)
+        return th, sk or set(), exts, pref
+    issue = ("#説明の義務 <= 乙さんの場合: (\n"
+             "    「義務のある場合」: ? 乙さんにも義務があるか: (\n"
+             "        %平常時 <= 意識のない状態で救急車で運ばれてきた@緊急でない\n"
+             "    )@この理由で足りる\n"
+             ") >> 義務がある\n")
+    th, sk, exts, pref = solve_ai('iss0', issue)
+    s_text = '説明の義務／? 乙さんにも義務があるか@この理由で足りる'
+    check('論点の後の @評価: 答えの評価の原子ができ、未審査に数えられる',
+          s_text in th.atoms and th.eval_status.get(s_text, 'x') is None, str(list(th.atoms)))
+    th, sk, exts, pref = solve_ai('iss1', issue, 'review "? 乙さんにも義務があるか" reject ; 足りない')
+    s = core.lit_from_text(th, s_text)
+    check('論点の後の @評価: reject は答えの原子だけを止め、結論は残る',
+          core.lit_from_text(th, '義務がある') in sk and all(s not in E for E in exts), str(sk))
+    md = analysis.summary_md(th, analysis.load(os.path.join(d, 'iss1.mext'))[0], os.path.join(d, 'iss1.mext'))
+    check('論点の後の @評価: summary の「論点の答え」に reject と書かれていない要素が出る',
+          '## 論点の答え' in md and '〔reject〕' in md and '理由（~>）' in md, md[-800:])
+    th, sk, exts, pref = solve_ai('iss2', issue.replace(')@この理由で足りる', ')'))
+    auto = '説明の義務／? 乙さんにも義務があるか@答えとして足りる'
+    check('@ のない論点: 「答えとして足りる」の原子を自動で作り、未審査に数える',
+          auto in th.atoms and th.eval_status.get(auto, 'x') is None and core.scope(th, exts, pref)['answers'] == 1, str(list(th.atoms)))
+    th, sk, exts, pref = solve_ai('iss3', issue.replace(')@この理由で足りる', ')'), 'review "@答えとして足りる" ok ; 一括')
+    check('@ のない論点: 自動の評価は「@答えとして足りる」の一括の review では指せない', th.eval_status.get(auto, 'x') is None, str(th.eval_status))
+    check('@ のない論点: 答えの評価は感度分析の候補にならない',
+          all(c.key != ('d', 's1') for c in analysis.candidates(th)), str([c.key for c in analysis.candidates(th)]))
+    req = ("#主張 <= 甲の場合: (\n"
+           "    「要件」: ( %定義 <= 事実1@評価1 )@並びで足りる\n"
+           ") >> 結論\n")
+    th, sk, exts, pref = solve_ai('req0', req)
+    check('要件の後の @評価: 並びの評価の原子ができ、結論が成り立つ',
+          '主張／（%定義）@並びで足りる' in th.atoms and core.lit_from_text(th, '結論') in sk, str(list(th.atoms)))
+    th, sk, exts, pref = solve_ai('req1', req, 'review "（%定義）@並びで足りる" reject ; 飛躍')
+    check('要件の後の @評価: reject なら上位の要件と結論が導かれない', core.lit_from_text(th, '結論') not in sk, str(sk))
+    th2, sk2, _, _ = solve_ai('req2', req + '\n' + req.replace('#主張', '#別の主張').replace('甲の場合', '乙の場合'), '')
+    check('要件の後の @評価: 主張ごとに別の原子になる（同じ文言の並びでも混ざらない）',
+          sum(1 for a in th2.atoms.values() if a.kind == 'eval' and a.text.endswith('@並びで足りる')) == 2, str(list(th2.atoms)))
+finally:
+    shutil.rmtree(d)
+
 # --- 前向き推論の閉包（fast_closure）が、導出の記録を残す closure と同じ集合になる
 rng = _random.Random(23)
 bad = 0
@@ -941,6 +995,8 @@ check('scenarios: 期待は書いたとおりに示し、読んだリテラル�
 from mext import matcha_check as _mc
 _, _dg, _ = _mc.check_text('#前 <= 本件: (\n    「要件」 <= 事実A\n) >> 前の結論 as 前\n#後 <= 本件: (\n    「受ける」 <= $前@重い評価\n) >> 後の結論 as 後\n')
 check('matcha_check: $ラベル@評価 のエラーに ($ラベル)@評価 の書き方を添える', any('($ラベル)@評価' in str(d) for d in _dg), str([str(d) for d in _dg]))
+_, _dg, _ = _mc.check_text('#主 <= 本件: (\n    「要件」: ? 問い@足りる: (\n        %定義 <= 事実A\n    )\n) >> 結論\n')
+check('matcha_check: ? 論点@評価 のエラーに、後ろの括弧に付ける書き方を添える', any('? 論点: ( … )@評価' in str(d) for d in _dg), str([str(d) for d in _dg]))
 _, _dg, _ = _mc.check_text('#前 <= 本件: (\n    「要件」 <= 事実A\n) >> 前の結論 as 前\n#後 <= 本件: (\n    「受ける」 <= ($前)@重い評価\n) >> 後の結論 as 後\n')
 check('matcha_check: ($ラベル)@評価 は通る', not [d for d in _dg if d.level == 'error'], str([str(d) for d in _dg]))
 # --- 0.9.2: 条文の記事（個人情報保護法 27 条）からの直し

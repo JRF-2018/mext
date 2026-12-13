@@ -36,7 +36,7 @@ description: 「mext分析」。任意の文書（法律の文書に限らない
    ```bash
    python3 -m mext init X.matcha
    # [ai] に書く: メモの判断を移す（結び方 → connective、事実の種別 → fact-kind、補った前提 → supplied）
-   #              そのうえで same / neg / failure / effect / review を理由つきで（ai_judgments.md）
+   #              そのうえで same / neg / failure / effect / review を理由つきで（ai_judgments.md。論点ごとの review "? 論点" も）
    # [claimed] に、メモの「事前の予測」を写す（新しく予測しない）
    python3 -m mext solve X.mext
    python3 -m mext summary X.mext -o X.summary.md

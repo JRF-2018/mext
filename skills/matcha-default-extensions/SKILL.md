@@ -26,7 +26,7 @@ description: Matcha / Matcha-D（法的推論の形式言語 Matcha に例外記
 
 1. **構文チェック**: `python3 -m mext.matcha_check --tree X.matcha`。エラーがあれば、直し方の提案だけを `X.report.md` に書いて終える。
 2. **ひな形**: `python3 -m mext init X.matcha`（Extension はまだ計算しない）。生成部分の `[atoms]` などで変換結果をつかむ。
-3. **判断を書く**: `ai_judgments.md` に従い、`[ai]`（同一・否定・結論の型・審査など）と、必要なら `[extra]` を書く。迷う判断は書かずに保留する。
+3. **判断を書く**: `ai_judgments.md` に従い、`[ai]`（同一・否定・結論の型・審査など）と、必要なら `[extra]` を書く。審査には、論点（`?`）ごとの答えの十分さ（`review "? 論点"`）も含む。迷う判断は書かずに保留する。
 4. **予測**: **解く前に**、ありうる Extension を `[claimed]` に書く。
 5. **求解と検証**:
 

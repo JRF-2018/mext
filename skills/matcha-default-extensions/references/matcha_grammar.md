@@ -27,7 +27,7 @@ requirement = ( "「" text "」" [ text ] | '"' text '"' [ text ] | "%" text ) [
                                                                   (* 「要件」でない^但書 も可。"要件" は Matcha-D *)
 issue       = "?" text ;                                          (* 論点 *)
 ref         = "$" label ;
-group       = "(" list(ctx) ")" [ "@" text ] ;
+group       = "(" list(ctx) ")" [ "@" text ] ;   (* 事実の並びの評価。要件の並びの評価。論点の : / => の後なら答えの十分さの評価（mext.md §2） *)
 plain       = text ;                                              (* 規範・言い換えを素の文で書いた場合 *)
 
 postfix     = { "<=" operand(fact)                                (* あてはめる事実 *)

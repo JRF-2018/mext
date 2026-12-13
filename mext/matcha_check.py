@@ -485,6 +485,14 @@ class Parser:
                               '参照した主張から一つの判断で次の要件を導くなら、括弧で囲んで %要件 <= ($ラベル)@評価 と書く）',
                               ' ($label cannot take @evaluation directly. To use the referenced claim as a requirement, write $label alone. '
                               'To derive the next requirement from it by a judgment, wrap it in parentheses: %requirement <= ($label)@evaluation)')
+                if not hint and t.value == '@' and self.p > 0 and (
+                        self.toks[self.p - 1].type == 'QUOTE' or
+                        (self.p > 1 and self.toks[self.p - 1].type == 'TEXT' and self.toks[self.p - 2].type == 'SIGIL'
+                         and self.toks[self.p - 2].value in '?%')):
+                    hint = _t('（論点・要件の名前には @評価 を付けられない。論点の答えとして足りるかの評価は、後ろの括弧に '
+                              '? 論点: ( … )@評価 と書く。要件の並びの評価は 「要件」: ( … )@評価 と書く）',
+                              ' (an issue or requirement name cannot take @evaluation. To evaluate whether the answer to an issue suffices, '
+                              'put it after the parentheses: ? issue: ( … )@evaluation. To evaluate a list of requirements, write “requirement”: ( … )@evaluation)')
                 self.err(t, _t('{v} を受け取れる要素が直前にありません{h}', 'no preceding element can take {v}{h}', v=t.value, h=hint))
                 self.adv()
                 continue
