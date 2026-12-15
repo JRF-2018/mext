@@ -12,6 +12,7 @@
   候補の組は実際に Extension を計算して確かめる。探索の範囲（組の大きさの上限、打ち切り）を必ず示す。
 """
 import copy
+import sys
 import os
 import re
 
@@ -71,6 +72,9 @@ def apply(th, sc, errs, lenient=False, notes=None):
             W = [l for l in W if l not in drop]
             continue
         mark, written = '', rest
+        pe = core.parse_scenario_eval(body) if cmd == 'fact' else None
+        if pe:      # fact "記述@評価" -> "要件": 記述の事実を足す（評価と規則は build で理論に入っている）
+            rest = core.qs(pe[0])
         if cmd == 'expect' and rest[:1] in ('!', '?'):
             mark, rest = rest[0], rest[1:].strip()
         e = []
@@ -303,8 +307,10 @@ def against_md(th, mf, rows, oth, omf, orows_map, path, opath):
                 'other atoms by text (give the same provision the same label even if its article number changes). Unmatched atoms appear '
                 'as “not in the theory”. A fact whose text is missing from the old theory is skipped there, as a fact that affects nothing.)\n',
                 a=os.path.basename(opath), b=os.path.basename(path)))
-    changed_any = 0
+    changed_any = changed_final = 0
     only_new, only_old = set(), set()
+    fk_new, fk_old = atom_keys(th), atom_keys(oth)
+    final_keys = {fk_new[abs(l)] for l in core.final_conclusions(th)} | {fk_old[abs(l)] for l in core.final_conclusions(oth)}
     for r in rows:
         name = r['sc']['name']
         o = orows_map.get(name)
@@ -335,12 +341,14 @@ def against_md(th, mf, rows, oth, omf, orows_map, path, opath):
         only_old.update(t for t in a if t not in b and a[t] != 'none')
         if diffs or exp_changed:
             changed_any += 1
+        if any(t in final_keys for t, _, _ in diffs):
+            changed_final += 1
         if diffs:
             L.append('')
-            L.append(_t('| 主張・結論 | 旧 | 新 |', '| claim / conclusion | old | new |'))
-            L.append('|---|---|---|')
-            for t, x, y in diffs:
-                L.append(f'| {esc(key_text(th, oth, t))} | {st_text(x)} | {st_text(y)} |')
+            L.append(_t('| 主張・結論 | 最終 | 旧 | 新 |', '| claim / conclusion | final | old | new |'))
+            L.append('|---|---|---|---|')
+            for t, x, y in sorted(diffs, key=lambda d: d[0] not in final_keys):
+                L.append(f'| {esc(key_text(th, oth, t))} | {"◎" if t in final_keys else ""} | {st_text(x)} | {st_text(y)} |')
         else:
             L.append(_t('- 両方の理論にある主張・結論の成否に変化はない', '- no change in the status of claims and conclusions present in both theories'))
         L.append('')
@@ -353,7 +361,11 @@ def against_md(th, mf, rows, oth, omf, orows_map, path, opath):
         for t in sorted(only_new):
             L.append(_t('- 新だけ: {x}', '- new only: {x}', x=q(key_text(th, oth, t))))
         L.append('')
-    L.insert(2, _t('帰結が変わったシナリオ: {n} / {m}\n', 'Scenarios whose consequences changed: {n} / {m}\n', n=changed_any, m=len(rows)))
+    L.insert(2, _t('最終的な結論が変わったシナリオ: {f} / {m}\n\n帰結（中間の主張と期待を含む）が変わったシナリオ: {n} / {m}\n',
+                   'Scenarios whose final conclusions changed: {f} / {m}\n\nScenarios whose consequences (including intermediate claims and expectations) changed: {n} / {m}\n',
+                   f=changed_final, n=changed_any, m=len(rows)))
+    L.insert(3, _t('（「最終」の ◎ は、どちらかの理論で最終的な結論（ほかの主張の要件に使われない結論）であるもの）\n',
+                   '(◎ in “final” marks a final conclusion — one not used as a requirement of another claim — in either theory)\n'))
     return '\n'.join(L)
 
 
@@ -368,6 +380,8 @@ def write_or_print(text, out):
 
 def cmd_scenarios(args):
     mf = core.MextFile(args.file).load()
+    for n in mf.notes:
+        print(_t('注意: ', 'notice: ') + n, file=sys.stderr)
     th, _ = core.build(mf)
     if not mf.scenarios:
         print(_t('{f} に [scenario 名前] の節がありません', '{f} has no [scenario name] section', f=args.file))

@@ -27,11 +27,11 @@ except ImportError:            # パッケージとしてではなく直接実�
 INCONSISTENT = core.INCONSISTENT
 
 # 種類の並び（同じ影響のなかでの順）と表示
-KINDS = ['conflict', 'leap', 'eval', 'supplied', 'dead', 'idle']
+KINDS = ['conflict', 'reading', 'leap', 'eval', 'supplied', 'dead', 'idle']
 
 
 def kind_name(k):
-    return {'conflict': _t('衝突', 'conflict'), 'leap': _t('論証の飛躍', 'gap in the argument'),
+    return {'conflict': _t('衝突', 'conflict'), 'reading': _t('読みしだい', 'hinges on the reading'), 'leap': _t('論証の飛躍', 'gap in the argument'),
             'eval': _t('評価しだい', 'hinges on an evaluation'), 'supplied': _t('補った前提しだい', 'hinges on a supplied premise'),
             'dead': _t('空振りの要件', 'idle requirement'), 'idle': _t('働かない例外', 'idle exception')}[k]
 
@@ -324,6 +324,52 @@ def collect(th, mf, path, do_conflicts=True, size='auto', limit=200, case_facts=
     return pts, info
 
 
+def reading_points(th0, mf, path, alt_path, scenario=None):
+    """別の読み（X.alt-*.mext）にかけて、最終的な結論の成否が変わる事例: 「読みしだい」の候補（0.10.2）。
+    事例は、書かれた事実（規範だけの書き起こしでなければ）と、本体の [scenario]（--scenario ならその一つ）"""
+    omf, oth0, _ = analysis.load(alt_path)
+    keys, okeys = scenarios.atom_keys(th0), scenarios.atom_keys(oth0)
+    finals = {keys[abs(l)]: abs(l) for l in core.final_conclusions(th0)}
+    finals.update({okeys[abs(l)]: None for l in core.final_conclusions(oth0) if okeys[abs(l)] not in finals})
+    cases = []        # (事例の名前, 本体の行, 別の読みの行)
+    if scenario is None and 'norms-only' not in mf.options:
+        def row(t):
+            exts, pref, sk, cr = scenarios.solve_status(t)
+            return {'sk': sk, 'cr': cr, 'inconsistent': bool(core.w_conflicts(t)), 'nopref': scenarios.no_preferred(t, exts, pref)}
+        cases.append((_t('書かれた事実', 'the written facts'), row(th0), row(oth0)))
+    scs = [x for x in mf.scenarios if scenario is None or x['name'] == scenario]
+    if scs:
+        m1 = core.MextFile(mf.path).load()
+        m1.scenarios = scs
+        rows = scenarios.run(th0, m1)
+        omf.scenarios = scs
+        orows = {r['sc']['name']: r for r in scenarios.run(oth0, omf, lenient=True)}
+        for r in rows:
+            o = orows.get(r['sc']['name'])
+            if o is not None and not o['errs'] and not r['errs']:
+                cases.append((r['sc']['name'], r, o))
+    base, abase = os.path.basename(path), os.path.basename(alt_path)
+    pts = []
+    for name, r, o in cases:
+        a = scenarios.by_key(th0, r['sk'], r['cr'], scenarios.special_state(r['inconsistent'], r.get('nopref')))
+        b = scenarios.by_key(oth0, o['sk'], o['cr'], scenarios.special_state(o['inconsistent'], o.get('nopref')))
+        diffs = [(k, a.get(k, 'none'), b.get(k, 'none')) for k in finals if (k in a or k in b) and a.get(k, 'none') != b.get(k, 'none')]
+        if not diffs:
+            continue
+        ls = [finals[k] for k, _, _ in diffs if finals[k]]
+        where = join(dict.fromkeys(claims_where(th0, l, 1) for l in ls)) if ls else ''
+        what = join(_t('{k}（この読みでは{x}、別の読みでは{y}）', '{k} ({x} on this reading, {y} on the other)',
+                       k=q(scenarios.key_text(th0, oth0, k)), x=scenarios.st_text(x), y=scenarios.st_text(y)) for k, x, y in diffs)
+        pts.append(Point('reading', 3, where,
+                         _t('事例「{c}」で、最終的な結論が別の読み（{b}）と変わる: {w}',
+                            'in the case “{c}”, final conclusions differ from the other reading ({b}): {w}', c=name, b=abase, w=what),
+                         _t('どちらの読みが原文に合うか（文字どおりと意図どおり、参照のずれなど）。読みが分かれること自体が要点になりうる',
+                            'which reading fits the source (literal vs. intended, a shifted reference, …); that the readings diverge may itself be a key point'),
+                         f'mext scenarios {base} --against {abase}' if name in [x['name'] for x in scs] else f'mext compare {base} {abase}',
+                         weight=len(diffs)))
+    return pts, len(cases)
+
+
 def points_md(th, mf, path, pts, info, top=5):
     base = os.path.basename(path)
     L = [_t('# 要点の候補: {f}', '# Candidate key points: {f}', f=base), '',
@@ -338,6 +384,10 @@ def points_md(th, mf, path, pts, info, top=5):
     if info.get('sens'):
         L.append(_t('- 感度分析: {g}（mext summary・sensitivity と同じ範囲）', '- sensitivity: {g} (same scope as mext summary / sensitivity)', g=info['sens']))
     L.append(_t('- 衝突の探索: ', '- conflict search: ') + (info['conflicts'] or _t('しなかった（--no-conflicts）', 'skipped (--no-conflicts)')))
+    for a, n, k in info.get('against', []):
+        L.append(_t('- 別の読み {a}: 事例 {n} 個にかけ、最終的な結論が変わる事例 {k} 個（「読みしだい」。ラベル（as）か文言で対応づける）',
+                    '- other reading {a}: run on {n} case(s); final conclusions change in {k} case(s) (“hinges on the reading”; matched by label (as) or text)',
+                    a=os.path.basename(a), n=n, k=k))
     if getattr(th, 'scenario_sc', None):
         L.append(_t('- 「詳しく」の欄のコマンドには `--scenario` を付ける（mext conflicts と verify を除く）。シナリオの事実は事例の事実なので、補った前提の候補にしない。',
                     '- Add `--scenario` to the commands in the details column (except mext conflicts and verify). Scenario facts are case facts and are not treated as supplied premises.'))
@@ -370,6 +420,14 @@ def cmd_points(args):
     th = core.scenario_theory(mf, th0, args.scenario) if getattr(args, 'scenario', None) else th0
     case = [l for l in th.W if l not in th0.W] if th is not th0 else []
     pts, info = collect(th, mf, args.file, do_conflicts=not args.no_conflicts, size=args.size, limit=args.limit, case_facts=case)
+    info['against'] = []
+    for alt in args.against or []:
+        rp, n = reading_points(th0, mf, args.file, alt, getattr(args, 'scenario', None))
+        pts += rp
+        info['against'].append((alt, n, len(rp)))
+    if args.against:
+        order = {k: i for i, k in enumerate(KINDS)}
+        pts.sort(key=lambda p: (-p.impact, order[p.kind], -p.weight))
     md = analysis.with_scenario(args, points_md(th, mf, args.file, pts, info))
     if args.output:
         open(args.output, 'w', encoding='utf-8').write(md + '\n')
@@ -386,5 +444,8 @@ def add_parsers(sub):
     p.add_argument('--no-conflicts', action='store_true', help='事実を開いた衝突の探索（mext conflicts）をしない / skip the conflict search')
     p.add_argument('--size', default='auto', help='衝突の探索の事実の組の大きさの上限（mext conflicts の --size） / --size of mext conflicts')
     p.add_argument('--limit', type=int, default=200, help='衝突の探索で確かめる組の上限（mext conflicts の --limit） / --limit of mext conflicts')
+    p.add_argument('--against', action='append', metavar='ALT.mext',
+                   help='別の読みの MEXT にかけ、最終的な結論が変わる事例を「読みしだい」の候補にする（何度でも） / '
+                        'run another reading and list cases whose final conclusions change (repeatable)')
     p.add_argument('-o', '--output')
     return {'points': cmd_points}

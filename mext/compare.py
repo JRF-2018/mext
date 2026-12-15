@@ -294,6 +294,9 @@ def compare_md(A, B, cf=None, cpath=None):
     B.analyze([lb for _, lb, _, _ in concl])
     pa = {ca.id: cb.id for ca, cb, _, _ in prem}           # A の候補 -> B の候補
     na, nb = os.path.basename(A.path), os.path.basename(B.path)
+    if na == nb:     # 同じ名前の二つの読み: 共通のディレクトリからの相対パスで見分ける
+        common = os.path.commonpath([os.path.abspath(A.path), os.path.abspath(B.path)])
+        na, nb = os.path.relpath(os.path.abspath(A.path), common), os.path.relpath(os.path.abspath(B.path), common)
     out = [_t('# 読みの比較: A = {a}、B = {b}', '# Comparison of readings: A = {a}, B = {b}', a=na, b=nb), '',
            _t('（mext compare の出力。対応は、比較のファイルの [match]（AI か人の判断）と、文言が同じもの（自動）。'
               '比べているのは書き起こした二つの理論で、どちらの読みが正しいかは示さない。違いは、書き起こしの選択か、原文の読みの違いである）',
@@ -541,7 +544,10 @@ def cmd_compare(args):
     if args.init:
         if len(files) != 2:
             raise SystemExit(_t('--init には A.mext と B.mext を指定する', '--init takes A.mext and B.mext'))
-        out = args.output or '{}.vs.{}.compare'.format(*(os.path.splitext(os.path.basename(f))[0] for f in files))
+        stems = [os.path.splitext(os.path.basename(f))[0] for f in files]
+        if stems[0] == stems[1]:   # 同じ名前なら、ディレクトリの名前を前に付けて見分ける
+            stems = [(os.path.basename(os.path.dirname(os.path.abspath(f))) + '-' + st) for f, st in zip(files, stems)]
+        out = args.output or '{}.vs.{}.compare'.format(*stems)
         if os.path.exists(out):
             raise SystemExit(_t('{o} はすでにあります（上書きしない）', '{o} already exists (not overwritten)', o=out))
         template(Reading(files[0]), Reading(files[1]), out, args.criteria)

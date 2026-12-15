@@ -227,8 +227,9 @@ def parse_ai_line(line, ai, lineno, errs):
     words, quoted = split_words(s)
     cmd = words[0] if words else ''
     try:
-        if cmd == 'same' and len(words) == 3:
-            ai.same[words[2]] = words[1]
+        if cmd == 'same' and len(words) >= 3 and all(quoted[1:]):
+            for w in words[2:]:          # same "代表" "別名" "別名" …（0.10.2 から複数の別名を一行に）
+                ai.same[w] = words[1]
         elif cmd == 'neg' and len(words) == 3:
             ai.neg[words[2]] = words[1]
         elif cmd == 'failure' and len(words) == 2:
@@ -256,7 +257,7 @@ def parse_ai_line(line, ai, lineno, errs):
 
 # [ai] の各行の書式（解釈できない行の診断に添える）
 AI_FORMS = {
-    'same': 'same "文言" "文言"', 'neg': 'neg "文言" "文言"', 'failure': 'failure "文言"', 'effect': 'effect "文言"',
+    'same': 'same "代表の文言" "別名" "別名" …', 'neg': 'neg "文言" "文言"', 'failure': 'failure "文言"', 'effect': 'effect "文言"',
     'review': 'review "事実@評価" ok|doubtful|reject ; 理由', 'concern': 'concern 名前 "前提" "前提" … ; 理由',
     'distinct': 'distinct "前提" "前提" … ; 理由', 'supplied': 'supplied "前提" … ; 理由',
     'connective': 'connective L行番号 明示|読み ; 理由', 'fact-kind': 'fact-kind "事実" 記述|仮定|確認済み|著者の主張 ; 理由',
@@ -1237,6 +1238,11 @@ def summarize(th, exts, pref):
 # ---------------------------------------------------------------------------
 # MEXT ファイルの読み書き
 # ---------------------------------------------------------------------------
+def scenario_slug(name):
+    """シナリオの名前を、ファイル名に使える形にする（空白・+ などの続きを一つの _ に。0.10.2）"""
+    return re.sub(r'[^\w.-]+', '_', name).strip('_.') or 'scenario'
+
+
 class MextFile:
     def __init__(self, path):
         self.path = path
@@ -1250,6 +1256,7 @@ class MextFile:
         self.sources = {}       # source: 行に記録したファイル -> ハッシュ値
         self.scenarios = []     # [scenario 名前] の節: {'name', 'line', 'head', 'lines': [(行番号, 行)]}
         self.errs = []
+        self.notes = []         # audit の ✗ にしない注意（シナリオの名前など）
 
     def load(self):
         txt = open(self.path, encoding='utf-8').read()
@@ -1286,7 +1293,26 @@ class MextFile:
                 self.parse_claimed(i, ln)
             elif sec == 'scenario':
                 self.scenarios[-1]['lines'].append((i, ln))
+        self.check_scenario_names()
         return self
+
+    def check_scenario_names(self):
+        """シナリオの名前の注意: 重複、ファイル名にすると同じになるもの、空白など（コマンドで引用符が要る）"""
+        seen = {}
+        for sc in self.scenarios:
+            n, slug = sc['name'], scenario_slug(sc['name'])
+            if slug in seen:
+                self.notes.append(_t('{i} 行目: シナリオ「{n}」は、ファイル名にすると {l} 行目の「{m}」と同じ {s} になります（名前を変える）',
+                                    'line {i}: scenario "{n}" gives the same file name {s} as "{m}" on line {l} (rename it)',
+                                    i=sc['line'], n=n, l=seen[slug]['line'], m=seen[slug]['name'], s=slug))
+            else:
+                seen[slug] = sc
+        odd = [sc for sc in self.scenarios if re.search(r'[\s+&|;"\'$*?]', sc['name'])]
+        if odd:
+            sc = odd[0]
+            self.notes.append(_t('シナリオの名前 {n} 個に空白や記号があります（{i} 行目「{m}」など）。--scenario では引用符で囲み、出力のファイル名では {s} のようになります（英数字・-・_ の短い名前を勧めます。説明は ; の後に）',
+                                 '{n} scenario name(s) contain spaces or symbols (e.g. "{m}" on line {i}); quote them for --scenario; output file names become like {s} (short names of letters, digits, - and _ are recommended; put descriptions after ;)',
+                                 n=len(odd), i=sc['line'], m=sc['name'], s=scenario_slug(sc['name'])))
 
     def parse_claimed(self, i, ln):
         body, _ = split_note(ln)
@@ -1305,13 +1331,40 @@ class MextFile:
             raise SystemExit(_t('MEXT に theory: 行がありません', 'the MEXT file has no theory: line'))
         out = []
         for p in self.theory_paths:
-            cand = [p, os.path.join(base, p), os.path.join(base, os.path.basename(p))]
+            # .mext のあるディレクトリを基準にする（今いるディレクトリの同名のファイルを読まないように。0.10.2）
+            if os.path.isabs(p):
+                cand = [p]
+            else:
+                cand = [os.path.join(base, p), os.path.join(base, os.path.basename(p))]
             for c in cand:
                 if os.path.exists(c):
-                    out.append(c)
+                    out.append(os.path.normpath(c))
                     break
             else:
-                raise SystemExit(_t('Matcha ファイルが見つかりません: {p}', 'Matcha file not found: {p}', p=p))
+                if not os.path.isabs(p) and os.path.exists(p):
+                    # 古い挙動の名残: .mext の隣になく、今いるディレクトリにだけあるもの
+                    print(_t('警告: {m} の theory: {p} が .mext の隣にないので、今いるディレクトリの {c} を読みます',
+                             'warning: theory: {p} of {m} is not next to the .mext; reading {c} in the current directory',
+                             m=self.path, p=p, c=os.path.abspath(p)), file=sys.stderr)
+                    out.append(os.path.abspath(p))
+                else:
+                    raise SystemExit(_t('Matcha ファイルが見つかりません: {p}（{b} から探しました）',
+                                        'Matcha file not found: {p} (looked in {b})', p=p, b=base))
+        return out
+
+    def source_mismatches(self):
+        """source: に sha256 を記録した theory のうち、今読む theory とハッシュ値が合わないもの: [(記録の名前, 読んだファイル)]"""
+        if not self.sources:
+            return []
+        base = os.path.dirname(os.path.abspath(self.path))
+        out = []
+        for f in self.theory_files():
+            rel = os.path.relpath(f, base)
+            h = self.sources.get(rel)
+            if h is None:
+                h = self.sources.get(rel.replace(os.sep, '/'))
+            if h is not None and file_hash(f) != h:
+                out.append((rel, f))
         return out
 
 
@@ -1359,6 +1412,7 @@ def build_from_docs(mf, ai, files, docs):
         elif body.strip():
             mf.errs.append(_t('[extra] {i} 行目を解釈できません: {l}', '[extra] cannot parse line {i}: {l}', i=i, l=ln.strip()))
     comp.extra(extra, mf.errs)
+    scenario_evals(comp, th, mf)
     known = set(th.atoms) | set(th.aliases)
     for t in list(ai.same) + list(ai.same.values()) + list(ai.neg) + list(ai.neg.values()) \
             + list(ai.failure) + list(ai.effect) + list(ai.review) + list(ai.fact_kinds):
@@ -1385,6 +1439,54 @@ def build_from_docs(mf, ai, files, docs):
     th.ai = ai
     th.name_atoms()
     return th
+
+
+SC_EVAL_RE = re.compile(r'^fact\s+(.+?)\s*->\s*(.+?)\s*$')
+
+
+def parse_scenario_eval(body):
+    """[scenario] の  fact "記述@評価" -> "要件"  を (記述, 評価, 要件の文字列) に。当たらなければ None"""
+    m = SC_EVAL_RE.match(body)
+    if not m:
+        return None
+    words, quoted = split_words(m.group(1))
+    if len(words) != 1 or not quoted[0] or '@' not in words[0]:
+        return None
+    desc, ev = (x.strip() for x in words[0].rsplit('@', 1))
+    return (desc, ev, m.group(2)) if desc and ev else None
+
+
+def scenario_evals(comp, th, mf):
+    """シナリオの事実の評価（0.10.2）: [scenario] の  fact "記述@評価" -> "要件"  は、Matcha の  要件 <= 記述@評価  と同じく、
+    デフォルト  記述 : v, 要件 / v  と規則  v -> 要件  にする。記述の事実は W に入れず、そのシナリオが足したときだけ働く。
+    これで、事例の決め手の評価も [ai] review・感度分析の対象になる"""
+    done = set()
+    th.scenario_evals = {}       # 記述の文言 -> [(シナリオ名, 評価の原子)]
+    for sc in mf.scenarios:
+        for i, ln in sc['lines']:
+            body, _ = split_note(ln)
+            pe = parse_scenario_eval(body.strip())
+            if not pe:
+                continue
+            desc, ev, tgt = pe
+            e = []
+            target = lit_from_text(th, tgt, e)
+            if target is None:
+                mf.errs += [_t('[scenario {n}] L{i}: ', '[scenario {n}] L{i}: ', n=sc['name'], i=i) + x for x in e]
+                continue
+            key = (desc, ev, target)
+            if key not in done:
+                done.add(key)
+                f = comp.lit('fact', desc, 0)
+                before = set(th.defaults)
+                v = comp.evaluate(f, desc, ev, 0, target)
+                where = _t('[scenario {n}] .mext の L{i}', '[scenario {n}] line {i} of the .mext', n=sc['name'], i=i)
+                for name in set(th.defaults) - before:
+                    th.defaults[name].note = _t('{w} 事例の評価 @{e}', '{w} case evaluation @{e}', w=where, e=ev) \
+                        + (_t('（AI: 疑わしい）', ' (AI: doubtful)') if th.eval_status.get(f'{desc}@{ev}') == 'doubtful' else '')
+                if v not in th.rejected:
+                    th.add_rule([v], target, 0, _t('{w} 事例の評価 → {t}', '{w} case evaluation → {t}', w=where, t=th.lit_text(target)))
+            th.scenario_evals.setdefault(desc, []).append((sc['name'], f'{desc}@{ev}'))
 
 
 def fmt_lits(th, ls):
@@ -1481,10 +1583,28 @@ def source_lines(mf):
     return out
 
 
-def write_mext(mf, th, exts, pref, conflicting, diags):
+def _inherit(mf, old):
+    """mext init で、既存の .mext から人や AI が書いた部分を新しいひな形へ移す"""
+    mf.ai_lines, mf.extra_lines = old.ai_lines, old.extra_lines
+    mf.claimed_lines, mf.ext_claims, mf.scenarios = old.claimed_lines, old.ext_claims, old.scenarios
+    new_opts = [ln for ln in mf.header if ln.startswith('options:')]
+    old_opts = [ln for ln in old.header if ln.startswith('options:')]
+    keep = [ln for ln in old.header
+            if not ln.startswith(('@mext', 'theory:', 'source:', 'options:'))]
+    # 新しいひな形の注（; の行と空行）は捨て、既存のものを残す
+    hdr = [ln for ln in mf.header if ln.startswith(('@mext', 'theory:'))]
+    idx = len(hdr)
+    opts = old_opts or new_opts
+    if old_opts and new_opts and 'norms-only' not in old.options:
+        opts = [old_opts[0].split(';')[0].rstrip() + ' norms-only'] if 'norms-only' in mf.options else old_opts
+    mf.header = hdr[:idx] + opts + hdr[idx:] + keep
+    mf.options = old.options | mf.options
+
+
+def write_mext(mf, th, exts, pref, conflicting, diags, generated=True):
     hdr = [ln for ln in mf.header if not ln.startswith('source:')]
     idx = max((i + 1 for i, ln in enumerate(hdr) if ln.startswith(('theory:', 'options:'))), default=len(hdr))
-    hdr = hdr[:idx] + source_lines(mf) + hdr[idx:]
+    hdr = hdr[:idx] + (source_lines(mf) if generated else []) + hdr[idx:]
     mf.header = hdr
     head = '\n'.join(mf.header).rstrip()
     parts = [head, '', '[ai]']
@@ -1497,7 +1617,8 @@ def write_mext(mf, th, exts, pref, conflicting, diags):
                  '; (write Extensions to verify as name[*]: "text", -"text", !"text"; * means preferred)')]
     for sc in mf.scenarios:
         parts += ['', sc['head']] + [ln for _, ln in sc['lines'] if ln.strip()]
-    parts += ['', render_generated(th, exts, pref, conflicting, diags)]
+    if generated:
+        parts += ['', render_generated(th, exts, pref, conflicting, diags)]
     with open(mf.path, 'w', encoding='utf-8') as f:
         f.write('\n'.join(parts))
 
@@ -1509,6 +1630,7 @@ def cmd_init(args):
     files = args.file
     out = args.output or os.path.splitext(files[0])[0] + '.mext'
     rels = [os.path.relpath(os.path.abspath(x), os.path.dirname(os.path.abspath(out))) for x in files]
+    old = MextFile(out).load() if os.path.exists(out) else None   # 既存の .mext は [ai] などを引き継ぐ（0.10.2）
     with open(out, 'w', encoding='utf-8') as f:
         head = '@mext 1\n' + ''.join(f'theory: {rel}\n' for rel in rels)
         if getattr(args, 'norms_only', False):
@@ -1552,13 +1674,22 @@ def cmd_init(args):
                     '[claimed]\n'
                     ';   E1*: "文言", -"文言"   … 検証したい Extension（* は preferred であることも主張）\n')
     mf = MextFile(out).load()
+    if old is not None:
+        _inherit(mf, old)
+        write_mext(mf, None, None, None, [], [], generated=False)   # 次の build が失敗しても、引き継いだものは残す
+        print(_t('{p}: 既存の .mext の [ai]・[extra]・[claimed]・[scenario] と options: を引き継ぎました（theory: は今回の指定に）',
+                 '{p}: kept [ai], [extra], [claimed], [scenario] and options: of the existing .mext (theory: is set from this call)', p=mf.path))
     if getattr(args, 'solve', False):
         return _solve_write(mf, args)
     th, diags = build(mf)
     write_mext(mf, th, None, None, [], diags)
-    print(_t('{p}: ひな形を作りました（Extension はまだ計算していません。mext solve で計算）',
-             '{p}: template created (Extensions not computed yet; run mext solve)', p=mf.path))
-    for e in mf.errs:
+    if old is None:
+        print(_t('{p}: ひな形を作りました（Extension はまだ計算していません。mext solve で計算）',
+                 '{p}: template created (Extensions not computed yet; run mext solve)', p=mf.path))
+    else:
+        print(_t('{p}: Extension はまだ計算していません（mext solve で計算）',
+                 '{p}: Extensions not computed yet (run mext solve)', p=mf.path))
+    for e in mf.errs + mf.notes:
         print(_t('  注意: ', '  notice: ') + e)
     return 0
 
@@ -1577,7 +1708,7 @@ def _solve_write(mf, args):
     print(_t('{p}: Extension {n} 個', '{p}: {n} Extension(s)', p=mf.path, n=len(exts))
           + (_t('（preferred {k} 個）', ' ({k} preferred)', k=sum(pref)) if th.priority else ''))
     print(_t('  検証の範囲: ', '  scope of verification: ') + scope_text(th, scope(th, exts, pref)))
-    for e in mf.errs:
+    for e in mf.errs + mf.notes:
         print(_t('  注意: ', '  notice: ') + e)
     return th, exts, pref
 
@@ -1605,9 +1736,13 @@ def lit_from_text(th, s, errs=None):
     else:
         if errs is not None:
             if t in th.aliases:
-                cands = ', '.join(f'"{th.lit_text(x)}"' for x in th.aliases[t])
-                errs.append(_t('「{x}」は複数の原子を指しえます（{c}）。原子の文言で指定してください',
-                               '“{x}” may refer to several atoms ({c}); use the text of an atom', x=t, c=cands))
+                ts = [th.lit_text(x) for x in sorted(th.aliases[t])]
+                cands = ', '.join(qs(x) for x in ts)
+                errs.append(_t('「{x}」は複数の原子を指しえます（{c}）。原子の文言で指定してください（たとえば {e}。'
+                               '要件の原子の文言は「主張のラベル／要件」の形で、" を含むときは \'…\' で囲む）',
+                               '“{x}” may refer to several atoms ({c}); use the text of an atom (e.g. {e}; '
+                               'a requirement atom is written “claim label／requirement”, and quoted with \'…\' when it contains ")',
+                               x=t, c=cands, e=qs(ts[0])))
             else:
                 errs.append(_t('「{x}」は理論にありません', '“{x}” is not in the theory', x=t))
         return None
@@ -1900,7 +2035,7 @@ def cmd_lean(args):
         stem += '_' + sname
     ns = args.namespace or re.sub(r'\W', '_', stem).capitalize()
     src = lean_source(th, exts, ns, os.path.basename(args.file), import_spec=args.import_spec)
-    out = args.output or (os.path.splitext(args.file)[0] + (f'.scenario-{re.sub(r"[^\w-]", "_", args.scenario)}' if getattr(args, 'scenario', None) else '') + '.lean')
+    out = args.output or (os.path.splitext(args.file)[0] + (f'.scenario-{scenario_slug(args.scenario)}' if getattr(args, 'scenario', None) else '') + '.lean')
     with open(out, 'w', encoding='utf-8') as f:
         f.write(src)
     print(_t('{o} を書き出しました', 'wrote {o}', o=out))

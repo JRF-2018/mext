@@ -932,7 +932,7 @@ _omf.scenarios = _mf.scenarios
 _orows = {r['sc']['name']: r for r in _scn.run(_oth, _omf, lenient=True)}
 _amd = _scn.against_md(_th, _mf, _rows, _oth, _omf, _orows, 'new.mext', 'old.mext')
 check('scenarios --against: 帰結が変わるシナリオ（判例の抗弁だけの事例）を示す',
-      '帰結が変わったシナリオ: 1 / 5' in _amd and '`-"甲は本件賃貸借を解除できる〔本件賃貸借〕"` と読んだ）: 成り立つ → 否定が成り立つ **←**' in _amd, _amd[:1500])
+      '最終的な結論が変わったシナリオ: 1 / 5' in _amd and '帰結（中間の主張と期待を含む）が変わったシナリオ: 1 / 5' in _amd and '`-"甲は本件賃貸借を解除できる〔本件賃貸借〕"` と読んだ）: 成り立つ → 否定が成り立つ **←**' in _amd, _amd[:1500])
 check('scenarios --against: 旧い理論にない文言の drop は注にとどめ、新しい主張は一度だけ示す',
       '旧い理論にない文言は飛ばした' in _amd and _amd.count('新だけ: 「$非背信性') == 1)
 check('scenarios --against: 条番号（^根拠）が変わっても、ラベルで主張を対応づける',
@@ -947,7 +947,7 @@ _amd3 = _scn.against_md(_th, _mf3, _rows3, _oth, _omf3, _orows3, 'new.mext', 'ol
 check('scenarios --against: 旧い理論にない文言の fact は、旧い理論では効かない事実として飛ばして比べる',
       '旧い理論にはかけられない' not in _amd3 and '成り立つ → 否定が成り立つ **←**' in _amd3, _amd3)
 check('scenarios --against: 旧い理論にない原子の期待は、変化に数えない',
-      '旧い理論に対応する原子がない（変化に数えない）' in _amd3 and '帰結が変わったシナリオ: 1 / 1' in _amd3, _amd3)
+      '旧い理論に対応する原子がない（変化に数えない）' in _amd3 and '帰結（中間の主張と期待を含む）が変わったシナリオ: 1 / 1' in _amd3, _amd3)
 
 # --- 衝突の探索（conflicts）
 _th = theory(os.path.join(TC, 'open_norms.mext'))
@@ -1128,5 +1128,78 @@ with tempfile.TemporaryDirectory() as _d:
     with contextlib.redirect_stdout(_o):
         core.main(['points', _p, '--scenario', '両方'])
     check('points --scenario: シナリオの事実を補った前提として扱わない', '補った前提しだい' not in _o.getvalue() and 'シナリオ「両方」' in _o.getvalue(), _o.getvalue()[:1500])
+# 0.10.2: handoff（compare-theory-path, week-1215）への対応
+with tempfile.TemporaryDirectory() as _d:
+    _cwd = os.getcwd()
+    os.makedirs(os.path.join(_d, 'claude'))
+    shutil.copy(os.path.join(EX, 'theft.matcha'), os.path.join(_d, 'x.matcha'))
+    shutil.copy(os.path.join(EX, 'tweety.matcha'), os.path.join(_d, 'claude', 'x.matcha'))
+    try:
+        os.chdir(_d)
+        with contextlib.redirect_stdout(io.StringIO()):
+            core.main(['init', 'x.matcha', '--solve'])
+            core.main(['init', os.path.join('claude', 'x.matcha'), '--solve'])
+        _mfa = core.MextFile(os.path.join('claude', 'x.mext')).load()
+        check('theory: は .mext のあるディレクトリから解決する（今いるディレクトリの同名のファイルを読まない）',
+              _mfa.theory_files() == [os.path.normpath(os.path.join(_d, 'claude', 'x.matcha'))], str(_mfa.theory_files()))
+        check('source: の sha256 が合えば不一致なし', not _mfa.source_mismatches(), str(_mfa.source_mismatches()))
+        shutil.copy(os.path.join(EX, 'nixon.matcha'), os.path.join(_d, 'x.matcha'))
+        check('source: の sha256 が合わない theory を見つける', [r for r, _ in core.MextFile('x.mext').load().source_mismatches()] == ['x.matcha'])
+        from mext import compare as _cmp
+        _md = _cmp.compare_md(_cmp.Reading(os.path.join('claude', 'x.mext')), _cmp.Reading('x.mext'))
+        check('compare: 同じ名前の二つの読みを相対パスで見分ける', 'A = claude/x.mext、B = x.mext' in _md, _md[:200])
+        # init は既存の .mext の [ai] などを引き継ぐ
+        shutil.copy(os.path.join(EX, 'sublease.matcha'), _d)
+        shutil.copy(os.path.join(EX, 'sublease_scenarios.mext'), _d)
+        _before = open('sublease_scenarios.mext', encoding='utf-8').read()
+        with contextlib.redirect_stdout(io.StringIO()):
+            core.main(['init', 'sublease.matcha', '-o', 'sublease_scenarios.mext', '--solve'])
+        check('init: 既存の .mext の [ai]・[extra]・[claimed]・[scenario] を引き継ぐ',
+              open('sublease_scenarios.mext', encoding='utf-8').read() == _before)
+        # シナリオの名前
+        _mfs = core.MextFile('sublease_scenarios.mext').load()
+        check('空白のないシナリオの名前には注意を出さない', not _mfs.notes, str(_mfs.notes))
+        open('sp.mext', 'w', encoding='utf-8').write(open('sublease_scenarios.mext', encoding='utf-8').read()
+                                                     .replace('[scenario 承諾だけある]', '[scenario c 承諾+だけ]').replace('[scenario 原文の事例]', '[scenario c_承諾_だけ]'))
+        _mfs = core.MextFile('sp.mext').load()
+        check('シナリオの名前の空白と、ファイル名の重なりに注意を出す（audit の ✗ にしない）',
+              len(_mfs.notes) == 2 and not _mfs.errs and '同じ c_承諾_だけ' in _mfs.notes[0], str(_mfs.notes + _mfs.errs))
+        check('シナリオの名前のファイル名', core.scenario_slug('c 引受+手段なし') == 'c_引受_手段なし', core.scenario_slug('c 引受+手段なし'))
+        # same に複数の別名
+        _ai = core.AIDirectives(); _e = []
+        core.parse_ai_line('same "A" "B" "C" ; 理由', _ai, 1, _e)
+        check('same: 一行に複数の別名', not _e and _ai.same == {'B': 'A', 'C': 'A'}, str(_e) + str(_ai.same))
+        # シナリオの事実の評価
+        _t = open('sublease_scenarios.mext', encoding='utf-8').read().replace('[scenario 承諾だけある]', """[scenario 甥]
+drop "丙は乙の同居の親族で使用状況は従前と変わらない"
+drop "甲は転貸を口頭で承諾した"
+fact "丙は乙の同居の甥で店を手伝うだけ@特段の事情にあたる" -> "非背信性／%賃貸人に対する背信的行為と認めるに足りない特段の事情"
+expect -"甲は本件賃貸借を解除できる"
+
+[scenario 承諾だけある]""").replace('[ai]\n', '[ai]\nreview "丙は乙の同居の甥で店を手伝うだけ@特段の事情にあたる" reject ; 甥は同居の親族とはいえない\nsupplied "甲は本件賃貸借を解除できる" ; 試験\n', 1)
+        open('sc_eval.mext', 'w', encoding='utf-8').write(_t)
+        _mfe, _the, _ = analysis.load('sc_eval.mext')
+        check('シナリオの事実の評価に review が効く（[ai] の文言が見当たらない、にならない）', not _mfe.errs and _the.eval_status.get('丙は乙の同居の甥で店を手伝うだけ@特段の事情にあたる') == 'reject', str(_mfe.errs))
+        from mext import scenarios as _scn2
+        _r = {r['sc']['name']: r for r in _scn2.run(_the, _mfe)}
+        check('シナリオの事実の評価を reject すると、その事例の結論が変わる', not _r['甥']['expects'][0][4], str(_r['甥']['expects']))
+        _t2 = _t.replace(' reject ; 甥は', ' ok ; 甥は')
+        open('sc_eval.mext', 'w', encoding='utf-8').write(_t2)
+        _mfe, _the, _ = analysis.load('sc_eval.mext')
+        _r = {r['sc']['name']: r for r in _scn2.run(_the, _mfe)}
+        check('シナリオの事実の評価が ok なら、要件を満たす', _r['甥']['expects'][0][4] and not _r['甥']['errs'], str(_r['甥']))
+        _sc_th = core.scenario_theory(_mfe, _the, '甥')
+        check('シナリオの事実の評価は感度分析の候補になる', any(c.kind == 'eval' and '甥' in c.text for c in analysis.candidates(_sc_th)))
+        analysis.mark_supplied(_the, analysis.candidates(_the))
+        check('supplied に結論の文言を書くと、その旨を示す', '結論の文言' in analysis.supplied_unresolved_text(_the), analysis.supplied_unresolved_text(_the))
+        # points --against（読みしだい）
+        open('sc_alt.mext', 'w', encoding='utf-8').write(_t)      # 別の読み: 甥の評価を reject
+        _o = io.StringIO()
+        with contextlib.redirect_stdout(_o), contextlib.redirect_stderr(io.StringIO()):
+            core.main(['points', 'sc_eval.mext', '--against', 'sc_alt.mext', '--no-conflicts'])
+        check('points --against: 別の読みで最終的な結論が変わる事例を「読みしだい」の候補にする',
+              '| 読みしだい |' in _o.getvalue() and '事例「甥」' in _o.getvalue() and '最終的な結論が変わる事例 1 個' in _o.getvalue(), _o.getvalue()[:2500])
+    finally:
+        os.chdir(_cwd)
 print(f'失敗 {fail} 件')
 sys.exit(1 if fail else 0)

@@ -14,6 +14,7 @@ import os
 import re
 import shlex
 import shutil
+import sys
 
 try:
     from . import core
@@ -27,8 +28,17 @@ INCONSISTENT = core.INCONSISTENT
 # ---------------------------------------------------------------------------
 # 共通
 # ---------------------------------------------------------------------------
+def warn_mismatch(mf):
+    """source: の sha256 と、いま読む theory が合わなければ警告する（別のファイルを読んでいるか、記録の後に変わった）"""
+    for rel, f in mf.source_mismatches():
+        print(_t('警告: {m} の source: {r} の sha256 と、読んだ {f} が合いません（記録の後に変わったか、別のファイルを読んでいる。mext changed で確かめ、意図した変更なら mext solve し直す）',
+                 'warning: {f} does not match the sha256 of source: {r} in {m} (changed after the record, or a different file is read; check with mext changed, and re-run mext solve if the change is intended)',
+                 m=mf.path, r=rel, f=f), file=sys.stderr)
+
+
 def load(path, scenario=None):
     mf = core.MextFile(path).load()
+    warn_mismatch(mf)
     th, diags = core.build(mf)
     if scenario:
         th = core.scenario_theory(mf, th, scenario)
@@ -204,6 +214,30 @@ def mark_supplied(th, cands):
                 c.supplied = True
                 hit.add(t)
     th.supplied_unresolved = [t for t in sup if t not in hit]
+
+
+def supplied_hint(th, t):
+    """supplied の文言が候補に当たらない理由の目安（0.10.2）"""
+    st = getattr(th, 'eval_status', {})
+    if st.get(t) == 'reject' or (t.startswith('@') and any(k.endswith(t) and v == 'reject' for k, v in st.items())):
+        return _t('reject した評価（理論から外れているので候補にならない。supplied から外すか、review を見直す）',
+                  'a rejected evaluation (removed from the theory, so not a candidate; drop it from supplied or revisit the review)')
+    l = core.lit_from_text(th, t)
+    if l is None:
+        return _t('理論にない文言', 'text not in the theory')
+    k = th.by_id[abs(l)].kind
+    if k in ('concl', 'claim'):
+        return _t('結論の文言（supplied は前提用。結論を補ったなら、それを導く主張のラベルか、要件・評価の文言を書く）',
+                  'the text of a conclusion (supplied is for premises; if you supplied the conclusion, write the label of the claim deriving it, or the text of a requirement or evaluation)')
+    if k == 'req':
+        return _t('評価のない要件で、ほかの事実か要件から導かれる（補ったのなら、その元の事実か評価を書く）',
+                  'a requirement without evaluation, derived from other facts or requirements (write the underlying fact or evaluation instead)')
+    return _t('前提の候補にならない原子（{k}）', 'an atom that is not a premise candidate ({k})', k=k)
+
+
+def supplied_unresolved_text(th):
+    return join(f'{q(m)}（{supplied_hint(th, m)}）' if not _en() else f'{q(m)} ({supplied_hint(th, m)})'
+                for m in getattr(th, 'supplied_unresolved', None) or [])
 
 
 def drop(th, cands):
@@ -579,7 +613,7 @@ def sensitivity_md(th, res, path, full=False):
     if shared_unres:
         out += ['', _t('**[ai] の supplied で、候補に当たらなかった文言**（評価・主張・事実・要件の文言で書く）: ',
                        '**Texts in [ai] supplied that match no candidate** (use the text of an evaluation, claim, fact or requirement): ')
-                + J(Q(m) for m in shared_unres)]
+                + supplied_unresolved_text(th)]
     out += ['', _t('## 外すと新たに成り立つ結論（非単調性）', '## Conclusions that appear when a premise is removed (non-monotonicity)'), '']
     if not res['appear']:
         out.append(_t('（なし）', '(none)'))
@@ -1107,7 +1141,7 @@ def summary_md(th, mf, path):
                    + join(q(m) for m in res['unresolved']))
     if getattr(th, 'supplied_unresolved', None):
         out.append(_t('\n**[ai] の supplied で、候補に当たらなかった文言**: ', '\n**Texts in [ai] supplied that match no candidate**: ')
-                   + join(q(m) for m in th.supplied_unresolved))
+                   + supplied_unresolved_text(th))
     return '\n'.join(out)
 
 
@@ -1767,7 +1801,8 @@ def audit(path):
     if getattr(th, 'supplied_unresolved', None) is None:
         mark_supplied(th, candidates(th))
     add(not th.supplied_unresolved, _t('補った前提の記録（supplied）', 'records of supplied premises (supplied)'),
-        _t('{n} 個（当たらない文言 {u} 個）', '{n} (unresolved {u})', n=len(getattr(th, 'supplied', {})), u=len(th.supplied_unresolved)))
+        _t('{n} 個（当たらない文言 {u} 個）', '{n} (unresolved {u})', n=len(getattr(th, 'supplied', {})), u=len(th.supplied_unresolved))
+        + (_t(': ', ': ') + supplied_unresolved_text(th) if th.supplied_unresolved else ''))
     # 予測の検証
     if not mf.ext_claims:
         add(False, _t('予測（[claimed]）', 'prediction ([claimed])'), _t('ない', 'missing'))
