@@ -23,6 +23,26 @@ Ask an AI whether the argument of a document is sound and you get a plausible an
 
 mext does not judge whether an argument is *true*. It shows what follows within the transcribed theory and what that depends on, and points to where one should go back to the source. It has been tried with Claude (Opus, Sonnet, Haiku) and Codex (GPT-6.1-Sol); some of the runs are in [examples/analysis/](examples/analysis/).
 
+There are two kinds of formalization: one that erases the open texture of law and argument, and one that shows where it lies. mext aims at the second. Evaluative requirements ("good cause", "intent", …) are not decided inside the logic but left marked as `@evaluation`s, and when the text alone does not settle a conclusion, mext does not force one: it shows several Extensions.
+
+## Why mext does without predicate logic
+
+The logic of mext is **default logic at the propositional level** (variable-free, literal propositional default theories). There are no variables and no quantifiers ("for all …", "there is …"). The logic is not classical propositional logic either: it is non-monotonic, and exceptions can defeat conclusions. It can still handle the arguments of real documents because the work is divided as follows.
+
+- Applying a general norm to particular subjects (universal instantiation), deciding whether two phrasings refer to the same fact, and absorbing paraphrases are a kind of *search*, and they are also what usually blocks attempts to put a natural-language argument into one consistent system. The transcribing AI does this part. Its results remain as lines of the transcription, as `[ai]` judgments (`same`, `neg`, …), and in the memo's instantiation ("特殊化") table, where people can audit them.
+- What remains is how defaults combine and how exceptions and priorities affect conclusions: a finite, decidable problem. mext enumerates it completely (all Extensions) and checks it in Lean.
+
+This is the shape of Answer Set Programming, "grounding (instantiating variables) → solving at the propositional level", except that the grounder is an LLM rather than a program. **mext never instantiates anything automatically** (AIs sometimes say that mext grounds first-order rules for each subject automatically; it does not). The confidence of an AI's judgments is not passed on as numbers but kept in *places* (`@evaluation`, `? issue: (…)@evaluation`, reviews ok / doubtful / reject / unreviewed), and mext recomputes how conclusions change when one judgment changes (sensitivity analysis).
+
+In exchange, mext cannot check the following.
+
+- **Missing applications.** An omission shows up in no check (syntax check, lint, verify, Lean, audit), and since the logic is non-monotonic, one missing application can reverse a conclusion. The memo's instantiation table, the review of whether each issue is sufficiently answered, and comparison with another reading (compare) are the remedies.
+- **Whether instantiations and identifications are correct.** They cannot be verified, only traced (`[ai]`, review, lint).
+- **Hidden relations between atoms** (orders of quantities, temporal order, …). Writing `a>b`, `b>c`, `c>a` as three atoms looks consistent. Quantities enter only as already-evaluated atoms.
+- **Quantified conclusions** ("for every …"). Prove them separately in Lean if needed, and treat their application in mext as an `@evaluation`.
+
+Disjunctive knowledge (case splits), degrees and the credibility of sources, rules about rules and the like are handled partly by other means (`[scenario]`, priorities and reviews, `? issue`). The list and the current remedies are in [docs/mext.md](docs/mext.md) §7 (in Japanese).
+
 ## What it does
 
 ```
@@ -44,6 +64,7 @@ document ──(AI: matcha analysis)──▶ .matcha
   - analysis commands: sensitivity analysis, connective sensitivity, lint, version diff, summary, audit.
 - **AI part** (the skills `mext-analysis`, `matcha-analysis`, `matcha-default-extensions`, `mext-compare`):
   - transcribing the argument of a document into Matcha (with a correspondence table, supplied premises, and what was left out);
+  - applying general norms to particular subjects (instantiation; mext never does this automatically);
   - judging identity and negation of propositions, and the type of conclusions;
   - reviewing the substance of "fact@evaluation" applications;
   - predicting Extensions, and writing the report "is the argument right?";
