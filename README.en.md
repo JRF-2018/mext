@@ -36,10 +36,10 @@ This is the shape of Answer Set Programming, "grounding (instantiating variables
 
 In exchange, mext cannot check the following.
 
-- **Missing applications.** An omission shows up in no check (syntax check, lint, verify, Lean, audit), and since the logic is non-monotonic, one missing application can reverse a conclusion. The memo's instantiation table, the review of whether each issue is sufficiently answered, and comparison with another reading (compare) are the remedies.
+- **Missing applications.** An omission shows up in no check (syntax check, lint, verify, Lean, audit), and since the logic is non-monotonic, one missing application can reverse a conclusion. The memo's instantiation table, the review of whether each issue is sufficiently answered, and comparison with another reading (compare), together with the "incentive" it creates (a reading with omissions loses when compared), are the remedies.
 - **Whether instantiations and identifications are correct.** They cannot be verified, only traced (`[ai]`, review, lint).
 - **Hidden relations between atoms** (orders of quantities, temporal order, …). Writing `a>b`, `b>c`, `c>a` as three atoms looks consistent. Quantities enter only as already-evaluated atoms.
-- **Quantified conclusions** ("for every …"). Prove them separately in Lean if needed, and treat their application in mext as an `@evaluation`.
+- **Quantified conclusions** ("for every …"). Prove them separately in Lean or another prover if needed, and treat their application in mext as an `@evaluation`.
 
 Disjunctive knowledge (case splits), degrees and the credibility of sources, rules about rules and the like are handled partly by other means (`[scenario]`, priorities and reviews, `? issue`). The list and the current remedies are in [docs/mext.md](docs/mext.md) §7 (in Japanese).
 
