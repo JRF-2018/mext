@@ -157,8 +157,10 @@ mext solve      X.mext [--no-review]
 mext verify     X.mext [--skeptical] # [claimed] を検証（既定は信憑的: いずれかの Extension で成り立つ。
                                     #   --skeptical: すべての Extension で成り立つ）
 mext report     X.mext              # Markdown の表
-mext explain    X.mext E1 "文言" [--scenario 名前]
-                                    # 導出のすべての根拠。含まれない場合は含まれない理由（否定は ¬文言）
+mext explain    X.mext E1 "文言" [--scenario 名前] [--depth N]
+                                    # 導出のすべての根拠。含まれない場合は含まれない理由（否定は ¬文言）。
+                                    #   既定では、導出は 8 段で打ち切り、含まれない理由は理由の行（reject、
+                                    #   例外による阻却、規則がないなど）まで打ち切らない。--depth N で全体を N 段に
 mext lean       X.mext [--import-spec [MODULE]] [--scenario 名前]
                                     # 各 Extension が Γ(E)=E を満たすことの Lean 証明（証明書による）
 ```

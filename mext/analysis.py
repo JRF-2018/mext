@@ -1052,8 +1052,8 @@ def summary_md(th, mf, path):
             notes.append(_t('**書き起こした者が補った要件（{i}）のために成り立たない**。それを満たすとみなすと成り立つ',
                             '**fails only because of a requirement supplied by the transcriber ({i})**; treating it as met makes it hold', i=', '.join(sr)))
         elif st0 != 'holds':
-            notes.append(_t('成り立たない理由（要件の不足、例外による阻却、対立する主張など）は mext explain でたどれる',
-                            'mext explain shows why it does not hold (missing requirements, defeat by an exception, an opposing claim, etc.)'))
+            notes.append(_t('成り立たない理由（要件の不足、例外による阻却、対立する主張など）は mext explain でたどれる（下の「成り立たない理由をたどる」）',
+                            'mext explain shows why it does not hold (missing requirements, defeat by an exception, an opposing claim, etc.; see “Tracing why conclusions do not hold” below)'))
         out.append(f'| {esc(th.lit_text(l))} | {st} | {opp} | {esc(keys)} | {esc(_t("。", ". ").join(notes))} |')
     if len(finals) > 12:
         out.append(_t('\n（ほか {n} 個。mext sensitivity で全部を見る）', '\n({n} more; see mext sensitivity for all)', n=len(finals) - 12))
@@ -1115,20 +1115,29 @@ def summary_md(th, mf, path):
                        + (_t('。**書き起こした者が補った前提である**（別の読みでは、この共通の弱点は現れない可能性がある）',
                              '. **It was supplied by the transcriber** (another reading may not show this shared weakness)') if sup else ''))
     # 導出のたどり方（最終的な結論ごとに、それを含む preferred Extension で explain する）
-    cmds = []
+    cmds, ncmds = [], []
+    scn = getattr(th, 'scenario_sc', None)
+    opt = ''
+    if scn:
+        nm = scn['name']
+        opt = ' --scenario ' + (shlex.quote(nm) if re.search(r'["$`\\!\s]', nm) else nm)
+    prefs = [i for i, (E, p) in enumerate(zip(exts, pref), 1) if p and E != INCONSISTENT]
     for l in shown[:6]:
-        idx = [i for i, (E, p) in enumerate(zip(exts, pref), 1) if p and E != INCONSISTENT and l in E]
+        idx = [i for i in prefs if l in exts[i - 1]]
+        t = th.lit_text(l)
+        t = shlex.quote(t) if re.search(r'["$`\\!]', t) else f'"{t}"'
         if idx:
-            t = th.lit_text(l)
-            t = shlex.quote(t) if re.search(r'["$`\\!]', t) else f'"{t}"'
-            scn = getattr(th, 'scenario_sc', None)
-            opt = ''
-            if scn:
-                nm = scn['name']
-                opt = ' --scenario ' + (shlex.quote(nm) if re.search(r'["$`\\!\s]', nm) else nm)
             cmds.append(f'python3 -m mext explain {os.path.basename(path)}{opt} E{idx[0]} {t}')
+        elif prefs:
+            # どの preferred Extension でも成り立たない最終的な結論は、成り立たない理由をたどる
+            ncmds.append(f'python3 -m mext explain {os.path.basename(path)}{opt} E{prefs[0]} {t}')
     if cmds:
         out += ['', _t('## 導出をたどる', '## Tracing derivations'), '', '```'] + cmds + ['```']
+    if ncmds:
+        out += ['', _t('## 成り立たない理由をたどる', '## Tracing why conclusions do not hold'), '',
+                _t('（要件の不足、例外による阻却、対立する主張、[ai] の reject などの理由の行まで、既定でたどる）',
+                   '(followed by default down to the reason: a missing requirement, defeat by an exception, an opposing claim, an [ai] reject, etc.)'),
+                '', '```'] + ncmds + ['```']
     if res.get('concerns'):
         out += ['', _t('## 争点のまとまり（[ai] の concern）', '## Shared points of contention ([ai] concern)'), '']
         for c in res['concerns']:

@@ -1943,15 +1943,26 @@ def supports(th, l, E):
     return out
 
 
-def explain_lines(th, l, E, depth=0, seen=None, depth_limit=8):
-    """l が E に含まれるならその導出（すべての根拠）を、含まれないなら含まれない理由をたどる"""
+EXPLAIN_DEPTH = 8   # 導出（含まれるリテラル）をたどる既定の深さ
+
+
+def explain_lines(th, l, E, depth=0, seen=None, depth_limit=None, _pos_limit=None):
+    """l が E に含まれるならその導出（すべての根拠）を、含まれないなら含まれない理由をたどる。
+    depth_limit を指定すると（--depth）、字下げの深さでどこでも打ち切る（従来どおり）。
+    指定しないと、含まれない理由の連鎖は打ち切らず（seen で循環は止まる）、理由の行（reject、
+    例外による阻却、規則・デフォルトがない）まで届かせる。導出の部分は、そこから EXPLAIN_DEPTH 段で打ち切る。"""
     seen = set() if seen is None else seen
     pad = '  ' * depth
     head = f'{pad}{th.lit_str(l)} ' + (f'“{th.lit_text(l)}”' if _en() else f'「{th.lit_text(l)}」')
     if E == INCONSISTENT:
         return [head + _t(' … Extension が矛盾（全リテラル）なので自明に含まれる', ' … trivially included, since the Extension is inconsistent')]
-    if depth > depth_limit:
-        return [head + _t(' …（深さの上限）', ' … (depth limit)')]
+    lim = depth_limit
+    if lim is None and l in E:
+        if _pos_limit is None:
+            _pos_limit = depth + EXPLAIN_DEPTH
+        lim = _pos_limit
+    if lim is not None and depth > lim:
+        return [head + _t(' …（深さの上限。--depth を大きくすると先をたどれる）', ' … (depth limit; use a larger --depth to go further)')]
     if l in seen:
         return [head + _t(' …（上に既出）', ' … (shown above)')]
     seen.add(l)
@@ -1967,26 +1978,26 @@ def explain_lines(th, l, E, depth=0, seen=None, depth_limit=8):
                 r = th.rules[ref]
                 out.append(head + _t(' ← 規則 r{i}（{n}）', ' ← rule r{i} ({n})', i=ref + 1, n=r.note) + tag)
                 for b in r.body:
-                    out += explain_lines(th, b, E, depth + 1, seen, depth_limit)
+                    out += explain_lines(th, b, E, depth + 1, seen, depth_limit, _pos_limit)
             else:
                 d = th.defaults[ref]
                 js = ', '.join(th.lit_str(j) for j in d.just)
                 out.append(head + _t(' ← デフォルト {d}（{n}。正当化 {j} は E と無矛盾）', ' ← default {d} ({n}; justification {j} is consistent with E)',
                                      d=d.name, n=d.note, j=js) + tag)
                 for p in d.pre:
-                    out += explain_lines(th, p, E, depth + 1, seen, depth_limit)
+                    out += explain_lines(th, p, E, depth + 1, seen, depth_limit, _pos_limit)
                 if d.kind == 'failure':
                     # 不成立からの結論: 主張 k が E に含まれない理由もたどる
                     for j in d.just:
                         if j < 0 and th.by_id[-j].kind in ('claim', 'req', 'issue', 'aux') and -j not in E:
                             out.append(pad + _t('  （主張が成り立たない理由）', '  (why the claim does not hold)'))
-                            out += explain_lines(th, -j, E, depth + 2, seen, depth_limit)
+                            out += explain_lines(th, -j, E, depth + 2, seen, depth_limit, _pos_limit)
         return out
     # --- 含まれない理由
     out.append(head + _t(' はこの Extension に含まれない', ' is not in this Extension'))
     if -l in E:
         out.append(pad + _t('  理由: 否定 {a} 「{b}」 が成り立つ', '  reason: its negation {a} “{b}” holds', a=th.lit_str(-l), b=th.lit_text(-l)))
-        out += explain_lines(th, -l, E, depth + 2, seen, depth_limit)
+        out += explain_lines(th, -l, E, depth + 2, seen, depth_limit, _pos_limit)
         return out
     cands = 0
     for i, r in enumerate(th.rules):
@@ -1995,7 +2006,7 @@ def explain_lines(th, l, E, depth=0, seen=None, depth_limit=8):
             miss = [b for b in r.body if b not in E]
             out.append(pad + _t('  規則 r{i}（{n}）は前提 {m} を欠く', '  rule r{i} ({n}) lacks the premise(s) {m}', i=i + 1, n=r.note, m=", ".join(th.lit_str(b) for b in miss)))
             for b in miss:
-                out += explain_lines(th, b, E, depth + 2, seen, depth_limit)
+                out += explain_lines(th, b, E, depth + 2, seen, depth_limit, _pos_limit)
     for d in th.defaults.values():
         if l in d.concl:
             cands += 1
@@ -2004,13 +2015,13 @@ def explain_lines(th, l, E, depth=0, seen=None, depth_limit=8):
             if miss:
                 out.append(pad + _t('  デフォルト {d}（{n}）は前提 {m} を欠く', '  default {d} ({n}) lacks the prerequisite(s) {m}', d=d.name, n=d.note, m=", ".join(th.lit_str(p) for p in miss)))
                 for p in miss:
-                    out += explain_lines(th, p, E, depth + 2, seen, depth_limit)
+                    out += explain_lines(th, p, E, depth + 2, seen, depth_limit, _pos_limit)
             if blocked:
                 out.append(pad + _t('  デフォルト {d}（{n}）は{a}正当化 {j} が E と矛盾するため働かない',
                                     '  default {d} ({n}) is {a}blocked: its justification {j} is inconsistent with E',
                                     d=d.name, n=d.note, a=(_t('さらに', 'also ') if miss else ''), j=', '.join(th.lit_str(j) for j in blocked)))
                 for j in blocked:
-                    out += explain_lines(th, -j, E, depth + 2, seen, depth_limit)
+                    out += explain_lines(th, -j, E, depth + 2, seen, depth_limit, _pos_limit)
     if cands == 0:
         if abs(l) in th.rejected:
             out.append(pad + _t('  この評価のデフォルトは [ai] の review で棄却された（reject）ため、導かれない',
@@ -2336,7 +2347,7 @@ def main(argv=None):
     p.add_argument('file')
     p.add_argument('ext')
     p.add_argument('literal')
-    p.add_argument('--depth', type=int, default=8, help='たどる深さの上限 / depth limit')
+    p.add_argument('--depth', type=int, default=None, help='たどる深さの上限（既定: 導出は 8 段、成り立たない理由は理由の行まで） / depth limit (default: 8 levels for derivations; reasons for non-membership are followed to the end)')
     p.add_argument('--scenario', help='[scenario 名前] の事実の組をかけて説明する / explain under a scenario')
     p.add_argument('-o', '--output')
     p = sub.add_parser('lean')

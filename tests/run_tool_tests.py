@@ -1199,6 +1199,39 @@ expect -"甲は本件賃貸借を解除できる"
             core.main(['points', 'sc_eval.mext', '--against', 'sc_alt.mext', '--no-conflicts'])
         check('points --against: 別の読みで最終的な結論が変わる事例を「読みしだい」の候補にする',
               '| 読みしだい |' in _o.getvalue() and '事例「甥」' in _o.getvalue() and '最終的な結論が変わる事例 1 個' in _o.getvalue(), _o.getvalue()[:2500])
+        # 成り立たない最終的な結論の explain（handoff 2026-12-20 explain-unsatisfied）
+        open('unsat.matcha', 'w', encoding='utf-8').write("""#甲 <= 本件: (
+    %要件甲 <= (事実一)@評価一 | (事実二)@評価二
+) >> 甲が成り立つ as 甲
+
+#乙 <= 本件: (
+    $甲
+) >> 乙が成り立つ as 乙
+
+#丙 <= 本件: (
+    $乙
+) >> 丙が成り立つ as 丙
+""")
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            core.main(['init', 'unsat.matcha', '--solve'])
+        _u = open('unsat.mext', encoding='utf-8').read().replace('[ai]\n', '[ai]\nreview "@評価一" reject\nreview "@評価二" reject\n', 1)
+        open('unsat.mext', 'w', encoding='utf-8').write(_u)
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            core.main(['solve', 'unsat.mext'])
+        _o = io.StringIO()
+        with contextlib.redirect_stdout(_o), contextlib.redirect_stderr(io.StringIO()):
+            core.main(['summary', 'unsat.mext'])
+        check('summary: 成り立たない最終的な結論の explain を「成り立たない理由をたどる」に並べる',
+              '## 成り立たない理由をたどる' in _o.getvalue() and 'explain unsat.mext E1 "丙が成り立つ' in _o.getvalue(), _o.getvalue()[-1500:])
+        _o = io.StringIO()
+        with contextlib.redirect_stdout(_o), contextlib.redirect_stderr(io.StringIO()):
+            core.main(['explain', 'unsat.mext', 'E1', '丙が成り立つ〔本件〕'])
+        check('explain: 成り立たない理由は既定で reject の行まで届く',
+              _o.getvalue().count('棄却された（reject）') == 2 and '深さの上限' not in _o.getvalue(), _o.getvalue())
+        _o = io.StringIO()
+        with contextlib.redirect_stdout(_o), contextlib.redirect_stderr(io.StringIO()):
+            core.main(['explain', 'unsat.mext', 'E1', '丙が成り立つ〔本件〕', '--depth', '4'])
+        check('explain: --depth を指定すると従来どおり打ち切り、--depth の案内を添える', '--depth を大きくすると' in _o.getvalue(), _o.getvalue())
     finally:
         os.chdir(_cwd)
 print(f'失敗 {fail} 件')
