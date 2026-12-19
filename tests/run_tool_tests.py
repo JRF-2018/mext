@@ -1214,7 +1214,7 @@ expect -"甲は本件賃貸借を解除できる"
 """)
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             core.main(['init', 'unsat.matcha', '--solve'])
-        _u = open('unsat.mext', encoding='utf-8').read().replace('[ai]\n', '[ai]\nreview "@評価一" reject\nreview "@評価二" reject\n', 1)
+        _u = open('unsat.mext', encoding='utf-8').read().replace('[ai]\n', '[ai]\nreview "@評価一" reject\nreview "@評価二" reject\ndistinct "（事実一）@評価一" "丙が成り立つ〔本件〕"\n', 1)
         open('unsat.mext', 'w', encoding='utf-8').write(_u)
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             core.main(['solve', 'unsat.mext'])
@@ -1223,6 +1223,8 @@ expect -"甲は本件賃貸借を解除できる"
             core.main(['summary', 'unsat.mext'])
         check('summary: 成り立たない最終的な結論の explain を「成り立たない理由をたどる」に並べる',
               '## 成り立たない理由をたどる' in _o.getvalue() and 'explain unsat.mext E1 "丙が成り立つ' in _o.getvalue(), _o.getvalue()[-1500:])
+        check('summary: concern / distinct の当たらない文言が reject した評価なら、そう添える',
+              '「（事実一）@評価一」（reject した評価' in _o.getvalue() and '「丙が成り立つ〔本件〕」（結論の文言' in _o.getvalue(), _o.getvalue()[-1500:])
         _o = io.StringIO()
         with contextlib.redirect_stdout(_o), contextlib.redirect_stderr(io.StringIO()):
             core.main(['explain', 'unsat.mext', 'E1', '丙が成り立つ〔本件〕'])
