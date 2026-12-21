@@ -809,6 +809,71 @@ try:
     check('compare --init: ひな形はそのまま読める', not cf3.errs and os.path.exists(cf3.a), str(cf3.errs))
 finally:
     shutil.rmtree(d)
+# --- ラベルが原子の番号・候補 ID と同じ綴り（0.10.6）。compare の出力のパス、--init の中間の結論の候補
+d = tempfile.mkdtemp()
+try:
+    def put(name, text):
+        with open(os.path.join(d, name), 'w', encoding='utf-8') as f:
+            f.write(text)
+    put('a.matcha', """#甲 <= 本件: (
+    %要件一 <= 事実一@評価一
+) >> 甲の結論が成り立つ as c2
+
+#乙 <= 本件: (
+    %要件二 <= 事実二@評価二
+) >> 乙の結論が成り立つ as c1
+
+#丙 <= 本件: (
+    %要件三 <= 事実三@評価三
+) >> 丙の結論が成り立つ as p1
+""")
+    put('b.matcha', """#甲 <= 本件: (
+    %要件一 <= 事実一@評価一
+) >> 甲の結論はたしかに成り立つ as x1
+
+#丁 <= 本件: (
+    $x1
+) >> まったく別の帰結である as x2
+""")
+    with contextlib.redirect_stdout(io.StringIO()):
+        for n in 'ab':
+            core.main(['init', os.path.join(d, n + '.matcha'), '-o', os.path.join(d, n + '.mext'), '--solve'])
+    RA, RB = compare.Reading(os.path.join(d, 'a.mext')), compare.Reading(os.path.join(d, 'b.mext'))
+    tx = lambda t: RA.th.lit_text(RA.lit(t))    # noqa: E731
+    check('ラベルと原子の番号: 前提の確かめ（番号 c1 は甲、ラベル c1 は乙）', RA.th.lit_text(RA.th.by_name['c1']).startswith('甲')
+          and RA.th.lit_text(RA.th.by_name['c2']).startswith('乙'))
+    check('ラベルと原子の番号: 同じ綴りならラベルを指す', tx('c1').startswith('乙') and tx('c2').startswith('甲'), tx('c1') + tx('c2'))
+    check('原子の番号: 同じ綴りのラベルがなければ番号で指せる', tx('c3').startswith('丙') and tx('-c3').startswith('¬丙'), tx('c3'))
+    RA.th.aliases['c3'] = {RA.th.by_name['c1'], RA.th.by_name['c2']}
+    es = []
+    check('原子の番号: 別名が複数の原子にあたれば、番号に逃げずに知らせる', core.lit_from_text(RA.th, 'c3', es) is None and len(es) == 1, str(es))
+    del RA.th.aliases['c3']
+    c0 = next(c for c in RA.cands if c.id == 'p1')
+    got = analysis.resolve(RA.th, RA.cands, 'p1')
+    check('ラベルと候補 ID: 同じ綴りならラベルを指す', c0.label != 'p1' and got.label == 'p1', str(got.label))
+    check('候補 ID: 同じ綴りのラベルがなければ ID で指せる', analysis.resolve(RA.th, RA.cands, 'p2').id == 'p2')
+    RA.th.supplied = {'p1': ''}
+    analysis.mark_supplied(RA.th, RA.cands)
+    check('supplied: 候補 ID と同じ綴りのラベルは、ラベルの主張だけに印を付ける', [c.label for c in RA.cands if c.supplied] == ['p1'],
+          str([c.label for c in RA.cands if c.supplied]))
+    put('x.compare', '@mext-compare 1\na: a.mext\nb: ./b.mext\ncriteria: none.md\n\n[match]\nmatch "c2" "x1" ; 同じ\n')
+    cfx = compare.CompareFile(os.path.join(d, 'x.compare')).load()
+    mdx = compare.compare_md(compare.Reading(cfx.a), compare.Reading(cfx.b), cfx, cfx.path)
+    check('compare: [match] のラベルは、同じ綴りの番号ではなくラベルの主張の結論を指す', '| 1 | 甲の結論が成り立つ〔本件〕 | 甲の結論はたしかに成り立つ〔本件〕 |' in mdx, mdx)
+    check('compare: パスは比較のファイルに書いたとおりに出し、絶対パスを出さない',
+          '- A: a.mext\n- B: ./b.mext\n' in mdx and '見つかりません: none.md' in mdx and d not in mdx, mdx)
+    for x, y, s_ in (('a', 'b', 'B'), ('b', 'a', 'A')):       # どちらの側が中間の結論でも
+        out = os.path.join(d, x + y + '.compare')
+        compare.template(compare.Reading(os.path.join(d, x + '.mext')), compare.Reading(os.path.join(d, y + '.mext')), out)
+        txt = open(out, encoding='utf-8').read()
+        ln = [z for z in txt.splitlines() if z.startswith(';   match') and f'（{s_} では中間の結論）' in z]
+        check(f'compare --init: 最終的な結論と、近い中間の結論の組を候補に出す（{s_} が中間）',
+              len(ln) >= 1 and '甲の結論が成り立つ' in ln[0] and 'たしかに' in ln[0], txt)
+        put('un.compare', txt.replace(ln[0], ln[0][4:]) if ln else txt)
+        cfu = compare.CompareFile(os.path.join(d, 'un.compare')).load()
+        check(f'compare --init: その候補は注を外せば [match] として読める（{s_} が中間）', not cfu.errs and len(cfu.matches) == 1, str(cfu.errs))
+finally:
+    shutil.rmtree(d)
 # --- compare の判定（[verdict]）と基準の文書（criteria:）
 cfv = compare.CompareFile(os.path.join(TC, 'views_verdict.compare')).load()
 mdv = compare.compare_md(compare.Reading(cfv.a), compare.Reading(cfv.b), cfv)

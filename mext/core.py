@@ -1720,7 +1720,8 @@ def cmd_solve(args):
 
 
 def lit_from_text(th, s, errs=None):
-    """文言・別名・原子名からリテラルを得る。"-文言" "¬文言" "not 文言" は否定。見つからなければ None"""
+    """文言・別名（ラベルなど）・原子の番号（c3 など）からリテラルを得る。"-文言" "¬文言" "not 文言" は否定。見つからなければ None。
+    番号は書き起こしを直すと変わるので、同じ綴りの別名（as c3 のラベルなど）があれば、別名を先に見る"""
     s = s.strip()
     neg = s.startswith('-') or s.startswith('¬') or s.startswith('not ')
     if neg:
@@ -1729,10 +1730,10 @@ def lit_from_text(th, s, errs=None):
     t = unq(m) if m else s
     if t in th.atoms:
         l = th.atoms[t].id
-    elif t in getattr(th, 'by_name', {}):
-        l = th.by_name[t]
     elif t in th.aliases and len(th.aliases[t]) == 1:
         l = next(iter(th.aliases[t]))
+    elif t in getattr(th, 'by_name', {}) and t not in th.aliases:
+        l = th.by_name[t]
     else:
         if errs is not None:
             if t in th.aliases:

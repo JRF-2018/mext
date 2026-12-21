@@ -3,8 +3,8 @@
 （mext compare の出力。対応は、比較のファイルの [match]（AI か人の判断）と、文言が同じもの（自動）。比べているのは書き起こした二つの理論で、どちらの読みが正しいかは示さない。違いは、書き起こしの選択か、原文の読みの違いである）
 
 - 比較のファイル: kindness_essay.A.vs.B.compare
-- A: /home/tahi/projects/wallerstein_theory/tests/analysis_runs7/compare_kindness/A/kindness_essay.mext
-- B: /home/tahi/projects/wallerstein_theory/tests/analysis_runs7/compare_kindness/B/kindness_essay.mext
+- A: A/kindness_essay.mext
+- B: B/kindness_essay.mext
 
 ## 1. 全体
 

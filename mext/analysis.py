@@ -196,7 +196,7 @@ def mark_supplied(th, cands):
     hit = set()
     for c in cands:
         c.supplied = False
-        names = {c.text, str(c.label), c.id}
+        names = {c.text, str(c.label)} | ({c.id} - set(th.aliases))      # 候補 ID と同じ綴りのラベルがあれば、ラベルを指す
         if c.kind.startswith('eval') and '@' in c.text:
             names.add('@' + c.text.rsplit('@', 1)[1])      # 評価の部分だけ（"@評価"）でも指せる
         if c.kind.startswith('eval'):
@@ -372,9 +372,14 @@ def sensitivity(th, targets=None, size='auto', facts=False):
 
 def resolve(th, cands, text):
     """[ai] の concern / distinct に書いた文言（評価・主張の文言、ラベル、デフォルト名、候補 ID）から候補を得る"""
-    for c in sorted(cands, key=lambda c: c.kind != 'eval-all'):
-        if text in (c.id, c.text, str(c.label)):
+    order = sorted(cands, key=lambda c: c.kind != 'eval-all')
+    for c in order:
+        if text in (c.text, str(c.label)):
             return c
+    if text not in th.aliases:       # 候補 ID（p3 など）は、同じ綴りのラベルがあればラベルに譲る
+        for c in order:
+            if text == c.id:
+                return c
     l = core.lit_from_text(th, text)
     if l is None:
         return None

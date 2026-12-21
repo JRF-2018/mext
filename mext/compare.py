@@ -81,6 +81,7 @@ class CompareFile:
     def __init__(self, path):
         self.path = path
         self.a = self.b = None
+        self.raw = {}         # a: b: criteria: に書いたとおりのパス（出力に絶対パスを出さないため）
         self.matches = []     # (A の文言, B の文言, 注, 行番号)
         self.criteria = None  # 判定の基準の文書
         self.verdicts = []    # (判定の記号, 理由, 行番号)
@@ -102,6 +103,7 @@ class CompareFile:
                 continue
             m = re.match(r'^(a|b|criteria):\s*(.+)$', s)
             if sec is None and m:
+                self.raw[m.group(1)] = m.group(2).strip()
                 setattr(self, m.group(1), os.path.normpath(os.path.join(base, m.group(2).strip())))
                 continue
             if sec is None and s.startswith('@mext-compare'):
@@ -120,7 +122,7 @@ class CompareFile:
             if os.path.exists(self.criteria):
                 self.allowed = criteria_allowed(self.criteria)
             else:
-                self.verdict_errs.append(_t('基準の文書が見つかりません: {p}', 'criteria document not found: {p}', p=self.criteria))
+                self.verdict_errs.append(_t('基準の文書が見つかりません: {p}', 'criteria document not found: {p}', p=self.raw['criteria']))
         if len(self.verdicts) > 1:
             self.verdict_errs.append(_t('[verdict] の行が {n} 行あります（判定は一つ）', '[verdict] has {n} lines (give one verdict)', n=len(self.verdicts)))
         for v, note, i in self.verdicts:
@@ -305,7 +307,9 @@ def compare_md(A, B, cf=None, cpath=None):
               'either a choice of transcription or a different reading of the source)'), '']
     if cpath:
         out += [_t('- 比較のファイル: {p}', '- Comparison file: {p}', p=os.path.basename(cpath))]
-    out += [f'- A: {A.path}', f'- B: {B.path}', '']
+    # 比較のファイルの a: b: で指した読みは、そこに書いたとおりに出す（手元の絶対パスを出力に残さない）
+    show = [cf.raw[k] if cf and R.path == getattr(cf, k) else R.path for k, R in (('a', A), ('b', B))]
+    out += [f'- A: {show[0]}', f'- B: {show[1]}', '']
     # 1. 全体
     oa, ob = A.overview(), B.overview()
     rows = [('atoms', _t('原子', 'atoms')), ('rules', _t('規則', 'rules')), ('defaults', _t('デフォルト', 'defaults')),
@@ -474,6 +478,19 @@ def decisive_count(R):
     return cnt
 
 
+def intermediate_suggestions(finals, F, M, matched):
+    """対応のない最終的な結論 finals（読み F）ごとに、もう一方の読み M の、対応のない中間の結論のうち文言の最も近いもの。
+    [(近さ, F のリテラル, M のリテラル)]。中間の結論は最終的な結論の表に出ないので、これがないと対応を見落としやすい"""
+    mids = [a.id for a in M.th.atoms.values() if a.kind == 'concl' and not {a.id, -a.id} & (matched | set(M.finals))]
+    out = []
+    for lf in finals:
+        t = base_text(F.th.lit_text(lf))
+        best = max(((difflib.SequenceMatcher(None, t, base_text(M.th.lit_text(m))).ratio(), m) for m in mids), default=None)
+        if best and best[0] >= 0.6:
+            out.append((best[0], lf, best[1] if lf > 0 else -best[1]))
+    return out
+
+
 def template(A, B, out_path, criteria=None):
     """比較のファイルのひな形: 自動の対応と、対応のない最終的な結論を注として並べる"""
     base = os.path.dirname(os.path.abspath(out_path))
@@ -505,6 +522,13 @@ def template(A, B, out_path, criteria=None):
         lines.append(_t('; 文言の近い組（文字の一致の割合による機械的な候補。対応するかは原文と両方の読みに照らして判断する）:',
                         '; pairs with similar texts (mechanical candidates by character overlap; judge against the source and both readings):'))
         lines += [f';   match {core.qs(A.th.lit_text(la))} {core.qs(B.th.lit_text(lb))}   ; {r:.2f}' for r, la, lb in sorted(sugg, reverse=True)]
+    msugg = [(r, la, lb, 'B') for r, la, lb in intermediate_suggestions(ua, A, B, mb)] \
+        + [(r, la, lb, 'A') for r, lb, la in intermediate_suggestions(ub, B, A, ma)]
+    if msugg:
+        lines.append(_t('; 一方の最終的な結論と、文言の近い他方の中間の結論の組（機械的な候補。同じ命題かは原文と両方の読みに照らして判断する）:',
+                        '; final conclusions of one reading paired with similar intermediate conclusions of the other (mechanical candidates; judge against the source and both readings):'))
+        lines += [f';   match {core.qs(A.th.lit_text(la))} {core.qs(B.th.lit_text(lb))}   ; {r:.2f} '
+                  + _t('（{s} では中間の結論）', '(intermediate in {s})', s=side) for r, la, lb, side in sorted(msugg, key=lambda x: -x[0])]
     # 評価の候補: 文言の近い評価の組（前提の対応づけの手がかり。評価の部分「@…」で比べる）
     ev_a = [c for c in A.cands if c.kind in ('eval', 'eval-all')]
     ev_b = [c for c in B.cands if c.kind in ('eval', 'eval-all')]
