@@ -189,9 +189,10 @@ mext points X.mext [--scenario 名前] [--against ALT.mext …] [--no-conflicts]
 mext snapshot X.mext [--tag v1]     # X.matcha と X.mext を X.v1.matcha・X.v1.mext として保存する
 mext diff    X.v1.mext X.mext [--all] [--no-sensitivity]
                                     # 二つの版の、帰結・Extension・評価・審査・依存の差
-mext compare --init A.mext B.mext [-o A.vs.B.compare] [--criteria 基準.md]
+mext compare --init A.mext B.mext [-o A.vs.B.compare] [--criteria 基準.md] [--facts]
 mext compare A.vs.B.compare [-o 出力.md]      # 読みの比較: 同じ文書の二つの書き起こしの、結論ごとの成否と依存の違い
 mext compare A.mext B.mext [-m A.vs.B.compare]
+mext compare A.vs.B.compare --facts [--size N]   # 共通の事実を抜いて、結論への答えが食い違う極小の組を探す
 ```
 
 **感度分析（sensitivity）**: 争いうる前提を外した理論の Extension を計算し直す。外す候補は、評価・論点・理由・`[extra]` のデフォルト、主張（その規範を採らないこと）、`[extra]` やシナリオで足した事実（要件の文言で足したものも含む）である（`--facts` で Matcha の事実も加える）。外した評価は、`review reject` と同じ扱いになる。結論ごとに次を示す。「成り立つ」は、すべての preferred Extension に含まれること（懐疑的帰結）である。一部の preferred Extension でだけ成り立つ結論は、成り立つ preferred Extension が一つもなくなることを「成り立たなくなる」と数える（その結論が成り立つ読みの中での依存）。懐疑的に成り立つ結論で、単独で外すとすべての preferred Extension には入らなくなるが一部には残る前提には、〔一部の Extension には残る〕と印を付ける（浮動する結論の片方の経路など）。`--full` は、組を省略せずにすべて示す。
@@ -322,6 +323,12 @@ verdict A > B                     ; 理由（基準のどの項目にあたる�
 - 出力: §1 全体（原子・規則・主張・Extension・評価の審査・補った前提・最終的な結論・対立する命題のない結論・lint の数を並べる）、§2 対応する結論（成否、決め手、共通の決め手、違い）、§3 対応のない最終的な結論、§4 対応する前提（審査と、決め手にしている結論の数）、§5 解決できなかった `[match]` の行。
 - `match "A" "B" 関係 ; 理由` の関係（任意。`同じ`・`強さ`・`報告と主張`・`対象`、英語では `same`・`strength`・`report-claim`・`target`）は、理由の頭に示し、関係ごとの数を数える。
 - 「違い」の列は、一方の読みでだけ中間の結論であること、成否の違い、preferred Extension が分かれること、補った前提・doubtful の評価・明示のない結び方に依存するのが一方だけであること、決め手の有無、独立した経路の数の違いを示す。
+- **事実を抜いたときの答え（`--facts`）**: §2 は、書かれた事実のもとでの比較なので、同じ結論を別の事実で支えている読みや、結論を断言しているだけの読みを見分けられない。`--facts` を付けると、二つの読みに共通の事実を小さい組から順に両方から抜き、対応づけた結論への答え（preferred Extension の割れ方を含む）が食い違う**極小の組**を §7 に挙げる。
+  - 共通の事実は、文言が同じもの（自動）と、`match "A の事実" "B の事実" ; 理由` と書いたもの。一つの事実が相手の複数の事実にあたるときは、行を分けて書けば、まとめて抜く。本当に一方にしかない事実は `match "A の事実" なし`（B だけなら `match なし "B の事実"`。英語は `none`）と書くと、その読みからだけ抜く。`--init --facts` は、文言の近い事実の組と、対応のない事実をひな形に注として書く。
+  - 対応のない事実は抜かずに置き、数と文言を示す。それだけで支えられた結論は、共通の事実を抜いても残る。
+  - `--size N` は一度に抜く数の上限。書かなければ、組が 2000 通りほどに収まる大きさまで調べる。調べた範囲を必ず示すので、すべてでないときに「どの組でも同じ」と読まない。
+  - 食い違いは、読みの誤りとは限らない。原文がその事実のない場面を論じていないこともある。
+  - 一方がもう一方の「縮小」（機能を保った要約）と言えるかは判定しない。どの事実と結論を比べるか（`[match]`）を選ぶのは AI か人で、小さい側に都合よく選べば、何も言わない論証でも一致してしまう。優先順位を変えたときの比較もしない（下の §8 の関数で書ける）。
 - どちらの読みが正しいかは示さない。違いが書き起こしの誤りか、粒度の違いか、判断の違いか、原文の曖昧さかは、原文に照らして判断する（スキル mext-compare）。
 - **判定（`[verdict]`）**: 基準の文書（`criteria:`）に照らして、どちらの読みが優れているかを AI（または人）が一行で書く。記号は `A > B`・`B > A`・`A = B`（実質同じ）・`A <> B`（優劣は判定できない）。基準の文書（Markdown など）に `許す判定: A>B B>A A=B` の行（英語では `verdicts: …`）があれば、それ以外の判定を問題として知らせる。たとえば `A=B` を許さなければ「判定しきる」比較に、`A<>B` を許さなければ「実質同じでなければ優劣をつける」比較になる。道具が検査するのは、記号、基準が許す判定、理由の有無、判定が一つであることだけで、判定そのものはしない。出力の §6 に、基準の文書、許す判定、判定と理由、判定の問題を示す。`--init --criteria 基準.md` は、ひな形に `criteria:` の行と `[verdict]` を書く。
 - 比べられるのは、同じ文書の二つの読みだけである（`[match]` は、同じ原文の箇所を指すことを前提にする）。別々の文書（たとえば同じ課題への二つのレポート）の優劣を比べたいときは、それぞれを mext分析し、基準の文書に照らしてレポートどうしを比べる（docs/workflow.md §5）。
@@ -383,3 +390,25 @@ mext の理論は、命題レベルのデフォルト理論（変数のない、
 | 書かれなかったもの、書き方の優劣 | 競争 | compare、`[verdict]` |
 
 関連する研究: Answer Set Programming（Gelfond & Lifschitz 1991）、PROLEG（佐藤健ら。要件事実論の論理プログラミング）、Catala（Merigoux ら 2021。例外と優先を中心に置く）、論証の理論（Dung 1995、ASPIC+、Carneades）、TMS / ATMS（Doyle 1979、de Kleer 1986）、主観論理（Jøsang 2016）。形式化への批判としては、Hart の開かれた構造（*The Concept of Law*, 1961）、Leith（1986）がある。
+
+## 8. Python から使う
+
+コマンドにない試算（事実の有無と優先順位の組み合わせなど）は、次の関数で書ける。理論の `W` や `priority` を直接書き換えなくてよい。ほかの関数は内部のもので、断りなく変わる。
+
+| 関数 | 働き |
+|---|---|
+| `analysis.load(path)` | `.mext` を読み、`(MextFile, 理論, 構文の指摘)` を返す |
+| `core.lit_from_text(th, 文言)` | 文言・ラベルからリテラル（整数。否定は負）を得る。なければ `None` |
+| `scenarios.matcha_facts(th)` | Matcha の事実のリテラルの一覧 |
+| `analysis.variant(th, drop_defaults=(), drop_facts=(), add_facts=(), add_priority=())` | 前提を変えた理論の写し。もとの理論は変えない。`add_priority` は `(高, 低)` の組で、主張は Matcha のラベルで書く（ラベルがなければ `[defaults]` の名前） |
+| `analysis.answers(th, リテラルの列)` | preferred Extension を、その列に射影したものの集合。値は 1（成り立つ）・-1（否定が成り立つ）・0（どちらでもない）。前提が矛盾すれば `'inconsistent'`、preferred Extension がなければ `'nopref'` |
+
+```python
+from mext import analysis, core, scenarios
+
+_, th, _ = analysis.load('X.mext')
+out = [core.lit_from_text(th, t) for t in ('結論一', '結論二')]
+for f in scenarios.matcha_facts(th):
+    t = analysis.variant(th, drop_facts=[f], add_priority=[('甲', '乙')])
+    print(th.lit_text(f), analysis.answers(t, out))
+```

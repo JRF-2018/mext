@@ -150,7 +150,7 @@ mext audit X.mext                                 # gaps in the analysis procedu
 mext snapshot X.mext && (edit X.matcha) && mext solve X.mext && mext diff X.v1.mext X.mext
                                                   # semantic differences before and after a revision
 mext changed X.check.mext                         # whether the .matcha or the memo changed since the transcription
-mext compare --init A.mext B.mext -o A.vs.B.compare && (write [match]) && mext compare A.vs.B.compare
+mext compare --init A.mext B.mext -o A.vs.B.compare && (write [match]) && mext compare A.vs.B.compare   # --facts also looks for differences when common facts are removed
                                                   # two readings of the same document: status, decisive premises, dependencies
 ```
 

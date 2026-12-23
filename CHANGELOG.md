@@ -1,5 +1,9 @@
 # 変更履歴（mext）
 
+- **0.12.0**（2026-12-23）: 読みの比較に、事実を抜いたときの答えを足す（religious_studies からの相談、handoff/2026-12-23-from-religious_studies-reduction.md）
+  - `mext compare --facts`: 二つの読みに共通の事実を小さい組から順に抜き、対応づけた結論への答え（preferred Extension の割れ方を含む）が食い違う極小の組を §7 に挙げる。書かれた事実のもとで同じ結論になる読みでも、支える事実が違えば分かれる。`--size N` で一度に抜く数の上限を決める。付けなければ、これまでの出力と同じ。
+  - `[match]` に事実どうしの対応を書ける。一方にしかない事実は `match "事実" なし`（`none`）。`--init --facts` は、文言の近い事実の組をひな形に注として書く。
+  - Python から使う公開の関数（docs/mext.md §8）: `analysis.variant` に `add_priority` を足し、`analysis.answers`（preferred Extension を、選んだ結論に射影したものの集合）を加えた。
 - **0.11.1**（2026-12-23）: 手引きだけの変更（計算と出力は 0.11.0 と同じ）
   - writing_matcha.md §2.5 の `?` の型に、「学習・認知」（何を学んだと言えるか、何を見落とすか。AI の学習結果の記述にも使う）と「考慮」（反例を、ここで数に入れるべきか）を足した（JRF の提案から）。前者は記述、後者は規範として書き分ける。
 - **0.11.0**（2026-12-23）: 一つの問いに競合する答えを並べる（religious_studies からの相談、handoff/2026-12-23-from-religious_studies-rival-answers.md）

@@ -54,11 +54,16 @@ def with_scenario(args, md):
     return head + '\n\n' + _t('（シナリオ「{n}」の事実の組をかけた理論についての結果）', '(results for the theory under the scenario “{n}”)', n=sc) + '\n' + rest
 
 
-def variant(th, drop_defaults=(), drop_facts=(), add_facts=()):
-    """前提を外した理論（規則と原子はそのまま）。add_facts は満たすとみなす要件（補った要件を外す試算）"""
+def variant(th, drop_defaults=(), drop_facts=(), add_facts=(), add_priority=()):
+    """前提を変えた理論の写し（規則と原子はそのまま。もとの th は変えない）。公開の関数（docs/mext.md「Python から使う」）。
+    drop_defaults はデフォルトの名前、drop_facts と add_facts はリテラル（add_facts は、満たすとみなす要件や、否定して試す結論にも使う）、
+    add_priority は (高, 低) の組で、デフォルトの名前（主張なら Matcha のラベルが名前になる）で書く"""
+    for x in [n for p in add_priority for n in p]:
+        if x not in th.defaults:
+            raise ValueError(_t('add_priority: デフォルト {x} は理論にありません', 'add_priority: the theory has no default {x}', x=x))
     t = copy.copy(th)
     t.defaults = {k: v for k, v in th.defaults.items() if k not in drop_defaults}
-    t.priority = {(a, b) for a, b in th.priority if a in t.defaults and b in t.defaults}
+    t.priority = {(a, b) for a, b in set(th.priority) | set(add_priority) if a in t.defaults and b in t.defaults}
     t.W = [l for l in th.W if l not in drop_facts] + [l for l in add_facts if l not in th.W]
     t.notes = []
     return t
@@ -69,6 +74,21 @@ def consequences(th):
     exts, pref, _ = core.solve(th)
     sk, cr = core.summarize(th, exts, pref)
     return (sk or set()), (cr or set()), len(exts), sum(1 for p in pref if p)
+
+
+def answers(th, lits):
+    """preferred Extension を、リテラルの列 lits に射影したものの集合。公開の関数。
+    一つの射影は lits と同じ長さの組で、l が入っていれば 1、¬l が入っていれば -1、どちらもなければ 0。
+    前提だけで矛盾していれば 'inconsistent'、preferred Extension がなければ 'nopref'"""
+    if core.w_conflicts(th):
+        return 'inconsistent'
+    exts, pref, _ = core.solve(th)
+    if core.INCONSISTENT in exts:
+        return 'inconsistent'
+    use = [E for E, p in zip(exts, pref) if p]
+    if not use:
+        return 'nopref'
+    return frozenset(tuple(1 if l in E else (-1 if -l in E else 0) for l in lits) for E in use)
 
 
 def status(l, sk, cr):

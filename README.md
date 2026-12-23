@@ -148,7 +148,7 @@ mext audit X.mext                                 # 分析の手順の抜けの�
 mext changed X.check.mext                         # 書き起こしの後に .matcha やメモが変わったか
 mext snapshot X.mext && （X.matcha を直す） && mext solve X.mext && mext diff X.v1.mext X.mext
                                                   # 書き起こしを直す前後の、帰結・依存・審査の差
-mext compare --init A.mext B.mext -o A.vs.B.compare && （[match] を書く） && mext compare A.vs.B.compare
+mext compare --init A.mext B.mext -o A.vs.B.compare && （[match] を書く） && mext compare A.vs.B.compare   # --facts で、共通の事実を抜いたときの食い違いも探す
                                                   # 同じ文書の二つの読みの、結論ごとの成否・決め手・依存の違い
 ```
 

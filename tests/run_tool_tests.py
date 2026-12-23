@@ -809,6 +809,63 @@ try:
     check('compare --init: ひな形はそのまま読める', not cf3.errs and os.path.exists(cf3.a), str(cf3.errs))
 finally:
     shutil.rmtree(d)
+# --- compare --facts: 事実を抜いたときの答え（0.12.0）
+with tempfile.TemporaryDirectory() as d:
+    def rd(name, src):
+        with open(os.path.join(d, name + '.matcha'), 'w', encoding='utf-8') as f:
+            f.write(src)
+        with open(os.path.join(d, name + '.mext'), 'w', encoding='utf-8') as f:
+            f.write(f'@mext 1\ntheory: {name}.matcha\n')
+        return compare.Reading(os.path.join(d, name + '.mext'))
+
+    def cmpf(a, b, match='', size=None):
+        p = os.path.join(d, 'm.compare')
+        with open(p, 'w', encoding='utf-8') as f:
+            f.write('@mext-compare 1\na: a.mext\nb: b.mext\n[match]\n' + match)
+        c = compare.CompareFile(p).load()
+        assert not c.errs, c.errs
+        m = compare.compare_md(a, b, c, p, True, size)
+        return m[:m.index('## 7.')], m[m.index('## 7.'):]
+    both = '#甲 <= 本件: ( %要件一 <= 事実一\n %要件二 <= 事実二 ) >> 結論 as 甲\n'
+    either = '#甲 <= 本件: ( %要件一 <= 事実一 ) >> 結論 as 甲\n#乙 <= 本件: ( %要件二 <= 事実二 ) >> 結論 as 乙\n'
+    RA, RB = rd('and', both), rd('or', either)
+    w0 = (list(RA.th.W), set(RA.th.priority))
+    head, sec = cmpf(RA, RB)
+    check('compare --facts: 書かれた事実では同じ結論でも、一つ抜くと分かれる組を挙げる', '成否が違うもの 0 組' in head
+          and '| F1 | 1. 結論〔本件〕 | 成り立たない | 成り立つ |' in sec and '| F2 | 1. 結論〔本件〕 | 成り立たない | 成り立つ |' in sec, sec)
+    check('compare --facts: 極小の組だけを挙げ、全部を調べたことを示す', '| F1+F2 |' not in sec and 'のすべて（4 通り）' in sec, sec)
+    check('compare --facts: もとの理論を変えない', (list(RA.th.W), set(RA.th.priority)) == w0)
+    check('compare --facts: 同じ読みどうしは、どの組でも同じ', 'どの組でも同じ' in cmpf(RA, RA)[1])
+    sec = cmpf(RA, RB, size=1)[1]
+    check('compare --facts --size: すべてでないことを示す', 'すべてではない' in sec and '3 通り' in sec, sec)
+    RC = rd('assert', '#甲 <= 本件: ( %そう言われている <= 言い伝えがある ) >> 結論 as 甲\n')
+    check('compare --facts: 共通の事実がなければ、調べていないと示す', '調べていない' in cmpf(RA, RC)[1])
+    head, sec = cmpf(RA, RC, 'match "事実一" なし\nmatch "事実二" none ; 理由\n')
+    check('compare --facts: 断言するだけの読みは、「なし」とした事実を抜くと分かれる',
+          '| F1 | 1. 結論〔本件〕 | 成り立たない | 成り立つ |' in sec and '（A だけにある事実）' in sec and '## 5.' not in head, sec)
+    RD = rd('split', '#甲 <= 本件: ( %要件一 <= 事実いち\n %要件一の二 <= 事実いちの二\n %要件二 <= 事実二 ) >> 結論 as 甲\n')
+    head, sec = cmpf(RA, RD, 'match "事実一" "事実いち"\nmatch "事実一" "事実いちの二"\n')
+    check('compare --facts: 一つの事実が複数に対応すれば、まとめて抜く', '「事実一」 = 「事実いち」、「事実いちの二」' in sec and 'どの組でも同じ' in sec
+          and '## 5.' not in head, sec)
+    opp = '#甲 <= 本件: ( %要件一 <= 事実一 ) >> 結論 as 甲\n#乙 <= 本件: ( %要件二 <= 事実二 ) >> not 結論 as 乙\n'
+    RE, RF = rd('opp', opp), rd('opp2', opp + ':: 優先 $甲 > $乙\n')
+    sec = cmpf(RE, RF)[1]
+    check('compare --facts: 割れ方の違いを示し、肯定と否定を重ねて挙げない',
+          sec.count('| （なし。書かれた事実のまま） |') == 1 and '分かれる（成り立つ / 否定が成り立つ） | 成り立つ |' in sec, sec)
+    c_ = core.lit_from_text(RE.th, '結論')
+    check('analysis.answers と variant(add_priority): 優先を足すと割れ方が変わる',
+          analysis.answers(RE.th, [c_]) == {(1,), (-1,)} and analysis.answers(analysis.variant(RE.th, add_priority=[('乙', '甲')]), [c_]) == {(-1,)}
+          and analysis.answers(analysis.variant(RE.th, add_facts=[c_, -c_]), [c_]) == 'inconsistent')
+    try:
+        analysis.variant(RE.th, add_priority=[('丙', '甲')])
+        ok_ = False
+    except ValueError:
+        ok_ = True
+    check('variant: 知らない名前の優先は誤りにする', ok_)
+    out = os.path.join(d, 'i.compare')
+    compare.template(RA, RD, out, facts=True)
+    txt = open(out, encoding='utf-8').read()
+    check('compare --init --facts: 文言の近い事実の組を注に書く', 'match "事実一" "事実い' in txt and not compare.CompareFile(out).load().errs, txt)
 # --- ラベルが原子の番号・候補 ID と同じ綴り（0.10.6）。compare の出力のパス、--init の中間の結論の候補
 d = tempfile.mkdtemp()
 try:

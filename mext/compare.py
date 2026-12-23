@@ -22,15 +22,17 @@
 判定（[verdict]）は AI（または人）が基準の文書に照らして書くもので、道具は記号・基準が許す判定・理由の有無だけを検査する。
 """
 import difflib
+import itertools
 import os
 import re
 
 try:
-    from . import core, analysis
+    from . import core, analysis, scenarios
     from .i18n import t as _t, join, q, en as _en
 except ImportError:            # パッケージとしてではなく直接実行された場合
     import core                # noqa: E402
     import analysis            # noqa: E402
+    import scenarios           # noqa: E402
     from i18n import t as _t, join, q, en as _en  # noqa: E402
 INCONSISTENT = core.INCONSISTENT
 CJK = re.compile(r'[\u3040-\u30ff\u4e00-\u9fff]')     # 表示を縮める長さを、日本語と英語で変える
@@ -83,6 +85,7 @@ class CompareFile:
         self.a = self.b = None
         self.raw = {}         # a: b: criteria: に書いたとおりのパス（出力に絶対パスを出さないため）
         self.matches = []     # (A の文言, B の文言, 注, 行番号)
+        self.one_sided = []   # 一方の読みにしかない事実: ('a' か 'b', 文言, 注, 行番号)
         self.criteria = None  # 判定の基準の文書
         self.verdicts = []    # (判定の記号, 理由, 行番号)
         self.allowed = None   # 基準の文書が許す判定（None = 制限なし）
@@ -112,6 +115,9 @@ class CompareFile:
             if sec == 'match' and len(words) in (3, 4) and words[0] == 'match' and quoted[1] and quoted[2] \
                     and (len(words) == 3 or (not quoted[3] and words[3] in RELATIONS)):
                 self.matches.append((words[1], words[2], note, i, RELATIONS[words[3]] if len(words) == 4 else None))
+            elif sec == 'match' and len(words) == 3 and words[0] == 'match' and quoted[1] != quoted[2] \
+                    and words[2 if quoted[1] else 1] in ('なし', 'none'):
+                self.one_sided.append(('a', words[1], note, i) if quoted[1] else ('b', words[2], note, i))
             elif sec == 'verdict' and len(words) >= 2 and words[0] == 'verdict' and norm_verdict(words[1:]):
                 self.verdicts.append((norm_verdict(words[1:]), note, i))
             else:
@@ -218,6 +224,8 @@ def pair_matches(cf, A, B):
         if ca is not None and cb is not None:
             prem.append((ca, cb, note or _t('（理由なし）', '(no reason given)'), 'match'))
             continue
+        if la is None and lb is None and fact_lit(A, ta) is not None and fact_lit(B, tb) is not None:
+            continue            # 事実の対応は fact_groups が読む（--facts で使う）
         why = []
         if la is None and ca is None:
             why.append(_t('A に見当たらない', 'not found in A'))
@@ -226,6 +234,10 @@ def pair_matches(cf, A, B):
         if not why:
             why.append(_t('一方は結論、他方は前提', 'one is a conclusion and the other a premise'))
         bad.append((i, ta, tb, join(why)))
+    for side, text, _, i in cf.one_sided if cf else []:
+        if fact_lit(A if side == 'a' else B, text) is None:
+            bad.append((i, text if side == 'a' else _t('なし', 'none'), text if side == 'b' else _t('なし', 'none'),
+                        _t('「なし」と書けるのは、{s} の Matcha の事実だけ', 'only a Matcha fact of {s} can be matched with none', s=side.upper())))
     if cf:
         cf.rel_count = {}
         for *_, rel in cf.matches:
@@ -274,6 +286,155 @@ def pair_matches(cf, A, B):
     return concl, prem, bad
 
 
+def fact_lit(R, text):
+    """Matcha の事実の文言（または別名）からリテラルを得る。W にある事実でなければ None"""
+    l = core.lit_from_text(R.th, text)
+    return l if l in set(scenarios.matcha_facts(R.th)) else None
+
+
+def fact_groups(cf, A, B):
+    """二つの読みに共通の事実: [match] で対応づけた事実と、文言が同じ事実。一つの事実が複数に対応していれば、まとめて一組にする。
+    match "事実" なし と書いた、一方にしかない事実は、もう一方を空にした組にする。
+    [(A のリテラルの集合, B のリテラルの集合)]"""
+    pairs = []
+    for ta, tb, *_ in cf.matches if cf else []:
+        fa, fb = fact_lit(A, ta), fact_lit(B, tb)
+        if fa is not None and fb is not None:
+            pairs.append((fa, fb))
+    ma, mb = {a for a, _ in pairs}, {b for _, b in pairs}
+    btext = {B.th.lit_text(l): l for l in scenarios.matcha_facts(B.th)}
+    for l in scenarios.matcha_facts(A.th):
+        m = btext.get(A.th.lit_text(l))
+        if m is not None and l not in ma and m not in mb:
+            pairs.append((l, m))
+    groups = []
+    for a, b in pairs:
+        ga, gb = {a}, {b}
+        rest = []
+        for xa, xb in groups:
+            if xa & ga or xb & gb:
+                ga, gb = ga | xa, gb | xb
+            else:
+                rest.append((xa, xb))
+        groups = rest + [(ga, gb)]
+    order = {l: i for i, l in enumerate(scenarios.matcha_facts(A.th))}
+    groups.sort(key=lambda g: min(order[x] for x in g[0]))
+    for side, text, *_ in cf.one_sided if cf else []:
+        l = fact_lit(A if side == 'a' else B, text)
+        if l is not None and not any(l in g[side == 'b'] for g in groups):
+            groups.append(({l}, set()) if side == 'a' else (set(), {l}))
+    return groups
+
+
+FACT_SETS = 2000      # --size を書かないときに調べる、事実の組の数の上限
+
+
+def respond(A, B, concl, groups, size=None):
+    """共通の事実の組を小さい順に抜いて、対応づけた結論への答え（preferred Extension の割れ方を含む）を比べる。
+    {'n': 事実の組の種の数, 'size': 調べた大きさ, 'tried': 調べた組の数（何も抜かない場合を含む）, 'all': すべて調べたか,
+     'found': [(抜いた事実の番号の組, [(結論の番号, A の答え, B の答え)], 組み合わせだけが違うか, 特別な状態)]}
+    found には、結論ごとに極小の組（その一部だけを抜いたのでは食い違わない組）だけを挙げる"""
+    n = len(groups)
+    if size is None:
+        size, total = 0, 1
+        while size < n:
+            c = 1
+            for i in range(size + 1):
+                c = c * (n - i) // (i + 1)
+            if total + c > FACT_SETS and size >= 1:
+                break
+            size, total = size + 1, total + c
+    size = min(size, n)
+    las, lbs = [c[0] for c in concl], [c[1] for c in concl]
+    done = {}                       # 結論の番号（組み合わせは 'joint'、特別な状態は 'state'） -> 極小の組
+    found, tried = [], 0
+
+    def new(key, S):
+        if any(set(T) <= set(S) for T in done.get(key, ())):
+            return False
+        done.setdefault(key, []).append(S)
+        return True
+    for k in range(size + 1):
+        for S in itertools.combinations(range(n), k):
+            tried += 1
+            xa = analysis.answers(analysis.variant(A.th, drop_facts={l for i in S for l in groups[i][0]}), las)
+            xb = analysis.answers(analysis.variant(B.th, drop_facts={l for i in S for l in groups[i][1]}), lbs)
+            if xa == xb:
+                continue
+            if isinstance(xa, str) or isinstance(xb, str):
+                if new('state', S):
+                    found.append((S, [], False, (xa if isinstance(xa, str) else None, xb if isinstance(xb, str) else None)))
+                continue
+            singles = [(j, {t[j] for t in xa}, {t[j] for t in xb}) for j in range(len(concl))]
+            # 同じ命題の肯定と否定が別々に対応づけられていれば、先のほうだけを挙げる
+            singles = [x for x in singles if x[1] != x[2] and not any((las[i], lbs[i]) == (-las[x[0]], -lbs[x[0]]) for i in range(x[0]))]
+            fresh = [x for x in singles if new(x[0], S)]
+            joint = not singles and new('joint', S)
+            if fresh or joint:
+                found.append((S, fresh, joint, None))
+    return {'n': n, 'size': size, 'tried': tried, 'all': size == n, 'found': found}
+
+
+def answer_text(vals):
+    """一つの結論への答え: preferred Extension ごとの値（1・-1・0）の集合"""
+    names = {1: _t('成り立つ', 'holds'), -1: _t('否定が成り立つ', 'negation holds'), 0: _t('成り立たない', 'does not hold')}
+    if len(vals) == 1:
+        return names[next(iter(vals))]
+    return _t('分かれる（{x}）', 'splits ({x})', x=' / '.join(names[v] for v in (1, -1, 0) if v in vals))
+
+
+def respond_md(A, B, concl, cf, size=None):
+    groups = fact_groups(cf, A, B)
+    out = [_t('## 7. 事実を抜いたときの答え（--facts）', '## 7. Answers when facts are removed (--facts)'), '',
+           _t('（二つの読みに共通の事実（と、[match] で「なし」とした事実）を抜いて、対応づけた結論への答えが食い違う極小の組を挙げる。書かれた事実のもとで同じ答えになる読みでも、'
+              '結論を支える事実が違えば、ここで分かれる。食い違いは、どちらかの読みの誤りとは限らない。原文がその場面を論じていないこともある）',
+              '(removes facts common to both readings (and facts matched with none) and lists the minimal sets for which the answers to the matched conclusions differ. Readings that agree '
+              'under the stated facts separate here if different facts support the conclusions. A difference need not be an error in either '
+              'reading: the source may not discuss that situation)'), '']
+    fa, fb = scenarios.matcha_facts(A.th), scenarios.matcha_facts(B.th)
+    ua = [l for l in fa if not any(l in g[0] for g in groups)]
+    ub = [l for l in fb if not any(l in g[1] for g in groups)]
+    if not groups or not concl:
+        out += [_t('対応する{x}がないので、調べていない。[match] に `match "A の文言" "B の文言" ; 理由` と書く（一方にしかない事実は `match "文言" なし`）。',
+                   'Not checked: there are no corresponding {x}. Write `match "text in A" "text in B" ; reason` in [match] (`match "text" none` for a fact found in only one reading).',
+                   x=_t('事実', 'facts') if not groups else _t('結論', 'conclusions')), '']
+    else:
+        def name(g):
+            ta, tb = [q(A.th.lit_text(l)) for l in sorted(g[0])], [q(B.th.lit_text(l)) for l in sorted(g[1])]
+            if not (ta and tb):
+                return join(ta or tb) + _t('（{s} だけにある事実）', ' (a fact only in {s})', s='A' if ta else 'B')
+            return join(ta) + ('' if ta == tb else ' = ' + join(tb))
+        out += [_t('抜いて調べた事実:', 'Facts removed:'), ''] + [f'- F{i}: {name(g)}' for i, g in enumerate(groups, 1)] + ['']
+        r = respond(A, B, concl, groups, size)
+        what = (_t('{n} 個の事実の有無のすべて（{t} 通り）', 'all {t} combinations of the {n} facts', n=r['n'], t=r['tried']) if r['all'] else
+                _t('{n} 個のうち {k} 個までを抜いた {t} 通り（すべてではない。`--size` で広げられる）',
+                   '{t} combinations removing up to {k} of the {n} facts (not all; widen with `--size`)', n=r['n'], k=r['size'], t=r['tried']))
+        out += [_t('調べた範囲: {w}。', 'Range checked: {w}.', w=what), '']
+        if not r['found']:
+            out += [_t('この範囲では、対応づけた {n} 個の結論への答えは、どの組でも同じ。', 'Within this range, the answers to the {n} matched conclusions agree for every combination.', n=len(concl)), '']
+        else:
+            state = {'inconsistent': _t('前提が矛盾する', 'the premises are inconsistent'), 'nopref': _t('preferred Extension がない', 'no preferred Extension'), None: _t('計算できる', 'can be evaluated')}
+            out += [_t('| 抜く事実 | 食い違う結論（§2 の番号） | A の答え | B の答え |', '| facts removed | conclusion (number in §2) | answer in A | answer in B |'), '|---|---|---|---|']
+            for S, fresh, joint, sp in r['found']:
+                s = '+'.join(f'F{i + 1}' for i in S) or _t('（なし。書かれた事実のまま）', '(none; the stated facts)')
+                for j, va, vb in fresh:
+                    out.append(f'| {s} | {j + 1}. {analysis.esc(A.th.lit_text(concl[j][0]))} | {answer_text(va)} | {answer_text(vb)} |')
+                if joint:
+                    out.append(f'| {s} | ' + _t('結論ごとの答えは同じだが、preferred Extension での組み合わせが違う | — | — |',
+                                                'each answer agrees, but their combinations across preferred Extensions differ | — | — |'))
+                if sp:
+                    out.append(f'| {s} | — | {state[sp[0]]} | {state[sp[1]]} |')
+            out += ['', _t('結論ごとに極小の組だけを挙げた（一部を抜くだけで食い違う組は省く）。', 'Only minimal sets are listed for each conclusion (supersets are omitted).'), '']
+    for side, R, us in (('A', A, ua), ('B', B, ub)):
+        if us:
+            out.append(_t('- 対応のない事実（{s}。抜かずに置いた）{n} 個: ', '- facts with no counterpart ({s}; left in place), {n}: ', s=side, n=len(us))
+                       + join(q(R.th.lit_text(l)) for l in us[:8]) + (_t(' ほか {n} 個', ' and {n} more', n=len(us) - 8) if len(us) > 8 else ''))
+    if ua or ub:
+        out += [_t('- 対応のない事実だけで支えられた結論は、共通の事実を抜いても残る。同じ事実を指すものは [match] に書く。本当に一方にしかない事実なら `match "文言" なし`（B だけなら `match なし "文言"`）と書くと、抜いて調べる。',
+                   '- A conclusion supported only by such facts survives the removals. If two of them state the same fact, write them in [match]; if a fact really exists in only one reading, `match "text" none` (or `match none "text"`) has it removed too.'), '']
+    return out
+
+
 def deps(R, p):
     """依存の表示用の値: (決め手の候補, 組の数, 独立した経路の数)"""
     if not p:
@@ -290,7 +451,7 @@ def fmt_singles(singles, n=3):
     return join(analysis.short(c, 20 if CJK.search(c.text) else 40) for c in ev[:n]) + (_t(' ほか {n}', ' and {n} more', n=len(ev) - n) if len(ev) > n else '')
 
 
-def compare_md(A, B, cf=None, cpath=None):
+def compare_md(A, B, cf=None, cpath=None, facts=False, size=None):
     concl, prem, bad = pair_matches(cf, A, B)
     A.analyze([la for la, _, _, _ in concl])
     B.analyze([lb for _, lb, _, _ in concl])
@@ -436,6 +597,8 @@ def compare_md(A, B, cf=None, cpath=None):
         out.append('')
     if cf and (cf.criteria or cf.verdicts or cf.verdict_errs):
         out += verdict_md(cf)
+    if facts:
+        out += respond_md(A, B, concl, cf, size)
     return '\n'.join(out)
 
 
@@ -491,7 +654,7 @@ def intermediate_suggestions(finals, F, M, matched):
     return out
 
 
-def template(A, B, out_path, criteria=None):
+def template(A, B, out_path, criteria=None, facts=False):
     """比較のファイルのひな形: 自動の対応と、対応のない最終的な結論を注として並べる"""
     base = os.path.dirname(os.path.abspath(out_path))
     concl, prem, _ = pair_matches(None, A, B)
@@ -548,6 +711,21 @@ def template(A, B, out_path, criteria=None):
                         '; evaluations whose fact or evaluation wording is similar (mechanical candidates for matching premises; judge against the source):'))
         lines += [f';   match {core.qs(ca.text)} {core.qs(cb.text)}   ; {r:.2f}'
                   for r, ca, cb in sorted(esugg, key=lambda x: -x[0])[:20]]
+    if facts:
+        gs = fact_groups(None, A, B)
+        fa = [l for l in scenarios.matcha_facts(A.th) if not any(l in g[0] for g in gs)]
+        fb = [l for l in scenarios.matcha_facts(B.th) if not any(l in g[1] for g in gs)]
+        fs = []
+        for l in fa:
+            best = max(((difflib.SequenceMatcher(None, A.th.lit_text(l), B.th.lit_text(m)).ratio(), m) for m in fb), default=None)
+            if best and best[0] >= 0.45:
+                fs.append((best[0], l, best[1]))
+        lines.append(_t('; 文言の近い事実の組（機械的な候補。--facts で一緒に抜く。同じ事実かは原文に照らして判断する）:',
+                        '; facts with similar texts (mechanical candidates; --facts removes them together; judge against the source):'))
+        lines += [f';   match {core.qs(A.th.lit_text(l))} {core.qs(B.th.lit_text(m))}   ; {r:.2f}' for r, l, m in sorted(fs, key=lambda x: -x[0])]
+        for side, R, us in (('A', A, fa), ('B', B, fb)):
+            lines.append(_t('; 対応のない事実（{s}）:', '; facts with no counterpart ({s}):', s=side))
+            lines += [f';   {core.qs(R.th.lit_text(l))}' for l in us]
     lines.append(_t('; 対応のない最終的な結論（A）:', '; final conclusions with no counterpart (A):'))
     lines += [f';   {core.qs(A.th.lit_text(l))}' for l in ua]
     lines.append(_t('; 対応のない最終的な結論（B）:', '; final conclusions with no counterpart (B):'))
@@ -565,6 +743,8 @@ def template(A, B, out_path, criteria=None):
 
 def cmd_compare(args):
     files = args.files
+    if args.size is not None and (args.size < 1 or not args.facts):
+        raise SystemExit(_t('--size は 1 以上の整数で、--facts と一緒に使う', '--size takes an integer of 1 or more and is used with --facts'))
     if args.init:
         if len(files) != 2:
             raise SystemExit(_t('--init には A.mext と B.mext を指定する', '--init takes A.mext and B.mext'))
@@ -574,7 +754,7 @@ def cmd_compare(args):
         out = args.output or '{}.vs.{}.compare'.format(*stems)
         if os.path.exists(out):
             raise SystemExit(_t('{o} はすでにあります（上書きしない）', '{o} already exists (not overwritten)', o=out))
-        template(Reading(files[0]), Reading(files[1]), out, args.criteria)
+        template(Reading(files[0]), Reading(files[1]), out, args.criteria, args.facts)
         print(_t('{o} を書き出しました（[match] に対応を書いてから mext compare {o}）', 'wrote {o} (write correspondences in [match], then run mext compare {o})', o=out))
         return 0
     cf, cpath = None, None
@@ -589,7 +769,7 @@ def cmd_compare(args):
             cf = CompareFile(cpath).load()
     else:
         raise SystemExit(_t('X.compare か、A.mext B.mext を指定する', 'give X.compare, or A.mext B.mext'))
-    md = compare_md(Reading(a), Reading(b), cf, cpath)
+    md = compare_md(Reading(a), Reading(b), cf, cpath, args.facts, args.size)
     if args.output:
         open(args.output, 'w', encoding='utf-8').write(md + '\n')
         print(_t('{o} を書き出しました', 'wrote {o}', o=args.output))
@@ -603,6 +783,8 @@ def add_parsers(sub):
     p.add_argument('files', nargs='+', help='X.compare、または A.mext B.mext / X.compare, or A.mext B.mext')
     p.add_argument('-m', '--match', help='対応を書いた比較のファイル（A.mext B.mext と使う） / comparison file with [match] (with A.mext B.mext)')
     p.add_argument('--init', action='store_true', help='比較のファイルのひな形を書き出す / write a template comparison file')
+    p.add_argument('--facts', action='store_true', help='共通の事実を抜いて、結論への答えが食い違う極小の組を探す（--init では事実の対応の候補も書く） / remove common facts and list minimal sets where the answers differ')
+    p.add_argument('--size', type=int, help='--facts で一度に抜く事実の数の上限（既定は、調べる組が 2000 通りほどに収まる大きさ） / maximum number of facts removed at once')
     p.add_argument('--criteria', help='判定の基準の文書（--init と使う。criteria: の行と [verdict] を書く） / criteria document for a verdict (with --init)')
     p.add_argument('-o', '--output')
     return {'compare': cmd_compare}
