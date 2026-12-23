@@ -30,12 +30,23 @@ MEXT は、本パッケージで考案した、Matcha(-D) から得たデフォ�
 
 **計算法**: 正当化を無視して導出されうるリテラルの上界 P を求め、正当化の否定が P に入りうるデフォルト（「衝突しうるデフォルト」）を k 個とする。その部分集合 2^k 通りのそれぞれについて閉包を取り、E = Γ(E) を確かめる。それ以外のデフォルトは常に安全に適用できるので、この方法で Extension は漏れなく得られる。衝突しうるデフォルトが 12 個を超えるときは、2^k 通りを試す代わりに、衝突しうるデフォルトを一つずつ採る・採らないと決める探索で列挙する。採ったデフォルトの正当化がそこまでの閉包で否定されたら、その枝を打ち切る（閉包は採るものを増やすほど大きくなるので、否定は消えない）。採らない枝は、そのデフォルトの前提がすでに満たされ、残りをどう選んでも正当化が否定されないなら打ち切る。どの Extension E も、E と無矛盾な衝突しうるデフォルトをすべて採る枝で見つかるので、結果は 2^k 通りを試す場合と同じである。衝突しうるデフォルトは 30 個まで扱う。
 
-**優先順位を尊重する生成（preferred Extension）**: Extension E が preferred であるとは、E の生成デフォルトを一つずつ適用していく列 g1, g2, … で、次の (i)(ii) を満たすものがあることをいう（Brewka & Eiter 1999 の考え方による、本パッケージの定義）。
+**優先順位を尊重する生成（preferred Extension）**: Extension E が preferred であるとは、E の生成デフォルトを一つずつ適用していく列 g1, g2, … で、次の (i)(ii) を満たすものがあることをいう（本パッケージの定義。先行研究との関係は下の「先行研究の定義との違い」）。
 
 - (i) **根拠づけ**: gi の前提は、W と g1…g(i−1) の結論の閉包 S に含まれる。
 - (ii) **優先の尊重**: gi より優先されるデフォルト d が E の生成デフォルトでなく、しかも d の前提が（最終的な）E で満たされるなら、d はその時点の S ですでに打ち負かされていなければならない（d の正当化のどれかの否定が S に含まれる）。
 
 優先順位は推移的に閉じる。(ii) で d の前提を S ではなく E で判定するのが要点である。これにより、例外の前提が評価デフォルトを経由して後から満たされる場合にも、例外の優先が効く（最初の試験で見つかった問題への対処）。
+
+**先行研究の定義との違い**: 生成デフォルトを順に並べ、「優先されるデフォルトが、優先されないものに止められない」ことを求める定義には、いくつかの変種がある。Schaub & Wang (2003) は、三つの方式を、並べ方の条件（順序保存）の違いとして比べている。mext の定義は、そのうち Delgrande・Schaub・Tompits の方式（同論文の D）に最も近く、Brewka & Eiter (1999) の方式（同 B）とは次の点で違う。
+
+| | mext | D（Delgrande ほか） | B（Brewka & Eiter） |
+|---|---|---|---|
+| 前提は、それより前に得たものから満たす（根拠づけ） | 求める（(i)） | 求める | 求めない |
+| 生成デフォルトどうしも、優先の高いものを先に並べる | **求めない** | 求める | 求める |
+| 優先されるのに使われないデフォルト d は、それより前に打ち負かされている | 求める（(ii)） | 求める | 求める。ただし、d の結論が E に入っていれば求めない |
+
+- D が preferred と認める Extension は、mext でも preferred である（mext は条件が一つ少ない）。逆は言えない。優先されるデフォルトの前提を、優先されないデフォルトが与えるとき（`高: a : b / b`、`低: : a / a`）、mext は {a, b} を preferred とするが、D は認めない。例外の前提が下位の評価を経て満たされることは書き起こしでふつうに起こるので、mext はこれを認める。
+- B と答えが分かれる例: `高: : x / h`、`低: : ¬x / ¬x` と事実 h。唯一の Extension {¬x, h} を、B は認める（h は得られているので、`高` が止められても問題にしない）が、mext では preferred Extension が 0 個になる。
 
 **判定の計算**: (i)(ii) の条件は、S が大きくなっても失われない（前提は S に残り、打ち負かされた d は打ち負かされたまま）。そのため、適用の順序は結果に効かない。適用できる生成デフォルトを適用できる限り適用する貪欲な閉包で、条件を満たす列があるかが決まる。
 
@@ -389,7 +400,7 @@ mext の理論は、命題レベルのデフォルト理論（変数のない、
 | 書かれた判断の所在と依存 | 監査 | `@評価`、`? 論点`、review、audit、sensitivity |
 | 書かれなかったもの、書き方の優劣 | 競争 | compare、`[verdict]` |
 
-関連する研究: Answer Set Programming（Gelfond & Lifschitz 1991）、PROLEG（佐藤健ら。要件事実論の論理プログラミング）、Catala（Merigoux ら 2021。例外と優先を中心に置く）、論証の理論（Dung 1995、ASPIC+、Carneades）、TMS / ATMS（Doyle 1979、de Kleer 1986）、主観論理（Jøsang 2016）。形式化への批判としては、Hart の開かれた構造（*The Concept of Law*, 1961）、Leith（1986）がある。
+関連する研究: Answer Set Programming（Gelfond & Lifschitz 1991）、PROLEG（佐藤健ら 2011。要件事実論の論理プログラミング）、Catala（Merigoux ら 2021。例外と優先を中心に置く）、論証の理論（Dung 1995、ASPIC+: Modgil & Prakken 2014、Carneades: Gordon, Prakken & Walton 2007）、TMS / ATMS（Doyle 1979、de Kleer 1986）、主観論理（Jøsang 2016）。形式化への批判としては、Hart の開かれた構造（*The Concept of Law*, 1961）、Leith（1986）がある。書誌は §9。
 
 ## 8. Python から使う
 
@@ -412,3 +423,32 @@ for f in scenarios.matcha_facts(th):
     t = analysis.variant(th, drop_facts=[f], add_priority=[('甲', '乙')])
     print(th.lit_text(f), analysis.answers(t, out))
 ```
+
+## 9. 参考文献
+
+書誌は 2026-12-23 に照合した。DOI のあるものは Crossref の記録と題・著者・誌名・巻・頁・年が合うことを確かめた。印（*）は、書誌を記憶で書いたもの。**本文に当たって内容を確かめたのは、preferred の定義を比べた Schaub & Wang (2003) だけ**で、Brewka & Eiter (1999) と Delgrande ほかの方式は、同論文による定式化で比べた。ほかの文献の内容の紹介は、原文と突き合わせていない。
+
+デフォルト論理と優先順位:
+
+- R. Reiter, "A logic for default reasoning", *Artificial Intelligence* 13(1–2), 1980, 81–132. doi:10.1016/0004-3702(80)90014-4
+- M. Gelfond & V. Lifschitz, "Classical negation in logic programs and disjunctive databases", *New Generation Computing* 9(3–4), 1991, 365–385. doi:10.1007/BF03037169
+- G. Brewka & T. Eiter, "Preferred answer sets for extended logic programs", *Artificial Intelligence* 109(1–2), 1999, 297–356. doi:10.1016/S0004-3702(99)00015-6
+- J. P. Delgrande, T. Schaub & H. Tompits, "A framework for compiling preferences in logic programs", *Theory and Practice of Logic Programming* 3(2), 2003, 129–187. doi:10.1017/S1471068402001539
+- T. Schaub & K. Wang, "A semantic framework for preference handling in answer set programming", *Theory and Practice of Logic Programming* 3(4+5), 2003, 569–607. doi:10.1017/S1471068403001844（arXiv:cs/0301023）
+
+法の形式化:
+
+- K. Satoh et al., "PROLEG: An implementation of the presupposed ultimate fact theory of Japanese civil code by PROLOG technology", *Lecture Notes in Computer Science*, 2011, 153–164. doi:10.1007/978-3-642-25655-4_14
+- D. Merigoux, N. Chataing & J. Protzenko, "Catala: a programming language for the law", *Proceedings of the ACM on Programming Languages* 5(ICFP), 2021. doi:10.1145/3473582
+- P. Leith, "Fundamental errors in legal logic programming", *The Computer Journal* 29(6), 1986, 545–552. doi:10.1093/comjnl/29.6.545
+- H. L. A. Hart, *The Concept of Law*, Clarendon Press, 1961.（*）
+- 花房孟胤「法律には形式言語がない」（連載）、<https://t.hanafusa.works/ja/legal-reasoning-language/1/>。Elecode「Matchaとは」、<https://www.elecode.jp/matcha>
+
+論証・信念の維持・不確かさ:
+
+- P. M. Dung, "On the acceptability of arguments and its fundamental role in nonmonotonic reasoning, logic programming and n-person games", *Artificial Intelligence* 77(2), 1995, 321–357. doi:10.1016/0004-3702(94)00041-X
+- S. Modgil & H. Prakken, "The ASPIC+ framework for structured argumentation: a tutorial", *Argument & Computation* 5(1), 2014, 31–62. doi:10.1080/19462166.2013.869766
+- T. F. Gordon, H. Prakken & D. Walton, "The Carneades model of argument and burden of proof", *Artificial Intelligence* 171(10–15), 2007, 875–896. doi:10.1016/j.artint.2007.04.010
+- J. Doyle, "A truth maintenance system", *Artificial Intelligence* 12(3), 1979, 231–272. doi:10.1016/0004-3702(79)90008-0
+- J. de Kleer, "An assumption-based TMS", *Artificial Intelligence* 28(2), 1986, 127–162. doi:10.1016/0004-3702(86)90080-9
+- A. Jøsang, *Subjective Logic*, Springer, 2016. doi:10.1007/978-3-319-42337-1

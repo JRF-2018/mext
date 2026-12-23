@@ -58,7 +58,7 @@ document ──(AI: matcha analysis)──▶ .matcha
   - syntax checking;
   - translation from Matcha into a default theory (requirements are read as necessary and sufficient conditions; an exception `!>` is read as a priority plus a blocked justification);
   - enumeration of all Reiter Extensions (via the correspondence with extended logic programs, Gelfond & Lifschitz 1991);
-  - selection of preferred Extensions respecting priorities (after Brewka & Eiter 1999);
+  - selection of preferred Extensions respecting priorities (mext's own definition, close to the order-preservation condition of Delgrande, Schaub & Tompits; see [docs/mext.md](docs/mext.md) §1, in Japanese);
   - verification of claimed Extensions, and explanations of derivations and of why something does not hold;
   - Lean proofs;
   - analysis commands: sensitivity analysis, connective sensitivity, lint, version diff, summary, audit.

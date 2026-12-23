@@ -13,7 +13,7 @@ MEXT（Matcha EXTension notation）は本レポートが考案した、デフォ
      （前提はリテラルの連言、正当化は各リテラルが別々に無矛盾であることを要求する）
   <: デフォルト間の優先順位
 Reiter (1980) の Extension を、Gelfond & Lifschitz (1991) の拡張論理プログラムとの対応のもとで
-厳密に計算する。優先順位は「優先順位を尊重する生成」（Brewka 1994 型、定義は docs/mext.md）で扱う。
+厳密に計算する。優先順位は「優先順位を尊重する生成」（定義と先行研究との違いは docs/mext.md §1）で扱う。
 
 使い方（pip で入れた場合は `mext ...`、そうでなければ `python3 -m mext ...`）:
   mext init    FILE.matcha [-o FILE.mext]      # AI 指示が空の MEXT ひな形を作る
@@ -1086,7 +1086,7 @@ def priority_closure(pairs, names):
 
 
 def preferred(th, E, hi):
-    """E が優先順位を尊重して生成できるか（docs/mext.md の定義。Brewka & Eiter 1999 の考え方による）。
+    """E が優先順位を尊重して生成できるか（docs/mext.md §1 の定義。Delgrande・Schaub・Tompits の順序保存に近い）。
 
     E の生成デフォルトを、前提が満たされた順に一つずつ適用していく列 g1, g2, ... があって、
     各 gi を適用する時点 S で、次の条件が成り立つこと:

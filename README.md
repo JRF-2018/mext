@@ -58,7 +58,7 @@ mext の論理は、**命題レベルのデフォルト論理**（変数のな�
   - 構文チェック
   - Matcha からデフォルト理論への変換。要件は必要十分条件として読み、例外 `!>` は優先順位と正当化の阻却として読む。
   - Reiter の Extension の全列挙（Gelfond & Lifschitz 1991 の拡張論理プログラムとの対応による）
-  - 優先順位を尊重する preferred Extension の選択（Brewka & Eiter 1999 の考え方による）
+  - 優先順位を尊重する preferred Extension の選択（Delgrande・Schaub・Tompits の順序保存の条件に近い、mext の定義。[docs/mext.md](docs/mext.md) §1）
   - 主張された Extension の検証と、導出の根拠・不成立の理由の説明
   - Lean 証明の出力
 - **AI の部分**（スキル `mext-analysis`、`matcha-analysis`、`matcha-default-extensions`、`mext-compare`）が受け持つもの:

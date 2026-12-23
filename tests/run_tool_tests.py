@@ -809,6 +809,27 @@ try:
     check('compare --init: ひな形はそのまま読める', not cf3.errs and os.path.exists(cf3.a), str(cf3.errs))
 finally:
     shutil.rmtree(d)
+# --- preferred の定義と先行研究の定義が分かれる例（docs/mext.md §1）が、書いてあるとおりに計算される（0.12.1）
+def _pref(defs, W=()):
+    th = core.Theory()
+
+    def lit(s):
+        a = th.atom('concl', s.lstrip('-'))
+        return -a if s.startswith('-') else a
+    for w in W:
+        th.add_W(lit(w))
+    for n, p, j, c in defs:
+        th.add_default(core.Default(n, [lit(x) for x in p], [lit(x) for x in j], [lit(x) for x in c], 'extra'))
+    th.priority = {('高', '低')}
+    th.name_atoms()
+    es, pf, _ = core.solve(th)
+    return [(sorted(th.lit_text(x) for x in E), p) for E, p in zip(es, pf)]
+
+
+check('preferred: 優先されるデフォルトの前提を、優先されないものが与えてよい',
+      _pref([('高', ['a'], ['b'], ['b']), ('低', [], ['a'], ['a'])]) == [(['a', 'b'], True)])
+check('preferred: 結論が別に得られていても、優先されるデフォルトを下位のものが止めれば preferred でない',
+      _pref([('高', [], ['x'], ['h']), ('低', [], ['-x'], ['-x'])], ['h']) == [(['h', '¬x'], False)])
 # --- compare --facts: 事実を抜いたときの答え（0.12.0）
 with tempfile.TemporaryDirectory() as d:
     def rd(name, src):
