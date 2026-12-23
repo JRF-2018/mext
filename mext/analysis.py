@@ -1018,6 +1018,55 @@ def same_question_lines(th, exts, pref):
     return out
 
 
+def issues_behind(th, exts, pref, l):
+    """結論 l の導出（l を含む preferred Extension での、すべての根拠）が通る論点のうち、答えの十分さが ok と審査されていないもの。
+    論点の答えの評価は結論を止めないので、足りないとした論点を通っていることを、結論のところで見えるようにする（0.11.0）"""
+    iss = {}
+    for x in getattr(th, 'issue_status', []):
+        iss.setdefault(x['q'], []).append(x)
+    if not iss:
+        return []
+    heads = {}
+    for r in th.rules:
+        heads.setdefault(r.head, []).append(r.body)
+    seen = set()
+    for _, E in preferred_indexed(exts, pref):
+        if l not in E:
+            continue
+        gd = set(core.generating(th, E))
+        by = {}
+        for d in th.defaults.values():
+            if d.name in gd:
+                for c in d.concl:
+                    by.setdefault(c, []).append(d.pre)
+        done, todo = set(), [l]
+        while todo:
+            a = todo.pop()
+            if a in done:
+                continue
+            done.add(a)
+            for body in heads.get(a, []) + by.get(a, []):
+                if all(b in E for b in body):
+                    todo += body
+        seen |= done
+    return [x for q_, xs in iss.items() if q_ in seen for x in xs if x['review'] != 'ok']
+
+
+def issues_note(th, exts, pref, l):
+    """結論の表の注意: 答えとして足りない・疑わしい・未審査の論点を通っていること"""
+    xs = issues_behind(th, exts, pref, l)
+    out = []
+    for st, ja, en in (('reject', '**答えとして足りない（reject）とした論点を通っている**: ', '**goes through an issue whose answer was judged insufficient (reject)**: '),
+                       ('doubtful', '答えとして足りるか疑わしい（doubtful）論点を通っている: ', 'goes through an issue whose answer is of doubtful sufficiency: ')):
+        ys = [x['key'] for x in xs if x['review'] == st]
+        if ys:
+            out.append(_t(ja, en) + join(q(y) for y in ys[:3]) + (_t(' ほか {n} 個', ' and {n} more', n=len(ys) - 3) if len(ys) > 3 else ''))
+    n = sum(1 for x in xs if x['review'] is None)
+    if n:
+        out.append(_t('答えとして足りるか未審査の論点 {n} 個を通っている', 'goes through {n} issue(s) whose sufficiency as an answer is unreviewed', n=n))
+    return out
+
+
 def supplied_texts(th):
     """[ai] の supplied に書かれた文言が指す原子の文言"""
     return {th.lit_text(l) for t in getattr(th, 'supplied', {}) for l in th.aliases.get(t, ())} | set(getattr(th, 'supplied', {}))
@@ -1156,6 +1205,7 @@ def summary_md(th, mf, path):
         elif st0 != 'holds':
             notes.append(_t('成り立たない理由（要件の不足、例外による阻却、対立する主張など）は mext explain でたどれる（下の「成り立たない理由をたどる」）',
                             'mext explain shows why it does not hold (missing requirements, defeat by an exception, an opposing claim, etc.; see “Tracing why conclusions do not hold” below)'))
+        notes += issues_note(th, exts, pref, l)
         out.append(f'| {esc(th.lit_text(l))} | {st} | {opp} | {esc(keys)} | {esc(_t("。", ". ").join(notes))} |')
     if len(finals) > 12:
         out.append(_t('\n（ほか {n} 個。mext sensitivity で全部を見る）', '\n({n} more; see mext sensitivity for all)', n=len(finals) - 12))

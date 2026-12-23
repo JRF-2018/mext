@@ -1413,6 +1413,21 @@ with tempfile.TemporaryDirectory() as _d:
     _t = _th(_guide('### 2.11', '### 2.12', 'as 刑事'), 'review "@ほかの者が犯人だという説明は残らない" reject\n')
     check('手引き §2.11: 刑事の評価を reject すると刑事の結論だけが倒れる',
           _st(_t, '刑事裁判では、被告人を犯人と認める') == 'none' and _st(_t, '民事裁判では、被告人を犯人と認める') == 'holds')
+    _c = '被告人を犯人と認める'
+    check('手引き §2.11: 「ほかの説明」を要件に置けば結論は止まり、例外に置けば通る',
+          [_st(_th(_guide('### 2.11', '### 2.12', k)), _c) for k in ('as 犯人', 'as 推定')] == ['none', 'holds'])
+    _x, _c = _guide('### 2.5', '### 2.6', 'as 常識の答え'), '平常時の常識からは、説明の義務があるとはいえない'
+
+    def _row(t):
+        return next(l for l in analysis.summary_md(t, core.MextFile(os.path.join(_d, 'g.mext')).load(), 'g.mext').splitlines() if l.startswith('| ' + _c))
+    _q = 'review "? 常識では、医師に同じ説明の義務があるか" '
+    _t0 = _th(_x)
+    check('summary: 結論の表に、未審査の論点を通っていることを出す', '未審査の論点 1 個を通っている' in _row(_t0), _row(_t0))
+    _t0 = _th(_x, _q + 'reject\n')
+    check('summary: 足りないとした論点を通る結論は、成り立ったまま印が付く',
+          _st(_t0, _c) == 'holds' and '**答えとして足りない（reject）とした論点を通っている**: 「常識の答え／? 常識では' in _row(_t0), _row(_t0))
+    _t0 = _th(_x, _q + 'ok\n')
+    check('summary: 答えが ok なら印は付かない', 'を通っている' not in _row(_t0), _row(_t0))
     _ds = core.mc.check_text('#A <= 甲: ( ? 問い ~> 理由だ@理由の評価 => %規範 <= 事実だ@事実の評価 ) >> 結論 as A\n')[1]
     check('構文チェッカ: ~> の理由に付けた @評価 は読まれないと警告する', len(_ds) == 1 and '~>' in _ds[0].msg, '; '.join(map(str, _ds)))
 print(f'失敗 {fail} 件')
