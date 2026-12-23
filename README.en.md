@@ -8,7 +8,7 @@ It consists of a Matcha syntax checker, a solver and verifier for Reiter and pri
 
 > **Notice**
 > - [Matcha](https://www.elecode.jp/matcha) is a formal language for legal reasoning by Taketsugu Hanafusa (花房孟胤). This repository implements its grammar as read from published examples (there is no official BNF).
-> - The exception notation **Matcha-D (`!>`, `>> not` / `>> !`, `:: 優先` / `:: priority`, naming claims with `as`, and `"requirement"` as an ASCII spelling of 「requirement」) is an unofficial extension, unrelated to Elecode or Mr. Hanafusa.**
+> - The exception notation **Matcha-D (`!>`, `>> not` / `>> !`, `:: 優先` / `:: priority`, `:: 択一` / `:: exclusive`, naming claims with `as`, and `"requirement"` as an ASCII spelling of 「requirement」) is an unofficial extension, unrelated to Elecode or Mr. Hanafusa.**
 > - Naming with `as`, references with `$`, headings `::` and comments `//` follow examples in Mr. Hanafusa's articles (see [docs/matcha_grammar.md](docs/matcha_grammar.md) §1 and §5, in Japanese).
 
 ## Why mext
@@ -188,6 +188,8 @@ In Claude Code (installed as a plugin, the plugin name is a namespace):
 
 :: priority $plan > $objection
 ```
+
+Two declarations relate claims by their labels. `:: priority $winner > $loser` (`:: 優先`) says which of two conflicting claims prevails. `:: exclusive $a | $b | $c` (`:: 択一`) says that at most one of the listed claims can hold, without saying which; the Extensions then split. To set out rival answers to one question, write one claim per answer with the same `? question` in each: `mext summary` groups them and shows which answer is adopted or defeated in each Extension (examples: `examples/rival_answers.matcha` in Japanese, `tests/tool_cases/rival_en.matcha` in English). Answers are not read as exclusive unless you declare it.
 
 A statutory requirement (the wording of a statute, 「…」 in Japanese) can be written `"public use"` in Matcha-D, e.g. `"public use" <= the stadium is open to everyone@a public use`. Only at the start of an element is `"` the requirement notation; elsewhere it is ordinary text (`the sign said "closed"` stays a fact). In a `.mext` file, quote a text that contains `"` with `'…'` or write `\"`.
 

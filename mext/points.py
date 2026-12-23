@@ -120,6 +120,10 @@ def collect(th, mf, path, do_conflicts=True, size='auto', limit=200, case_facts=
     for l in shown:
         if l not in sk and l in cr and -l not in split:
             split.append(l)
+
+    def excl(l):
+        ks = {d.concl[0] for d in th.defaults.values() if d.kind == 'claim' and l in d.concl[1:]}
+        return [th.lit_text(e['atom']) for e in th.exclusives if ks & set(e['members'])]
     for l in split:
         ins = [f'E{i}' for i, E in live if l in E]
         outs = [f'E{i}' for i, E in live if l not in E]
@@ -130,6 +134,9 @@ def collect(th, mf, path, do_conflicts=True, size='auto', limit=200, case_facts=
             attack = _t('どちらの主張を優先するか（{g}）を原文が決めているか。決めていなければ、それが原文の論証の状態',
                         'whether the source decides which claim prevails ({g}); if it does not, that is the state of its argument',
                         g=join(gen) or '-')
+        elif excl(l):
+            attack = _t('答えを択一とする宣言（{o}）を原文が支えるか、どれが勝つかを原文が決めているか',
+                        'whether the source supports the declared exclusiveness ({o}), and whether it decides which one prevails', o=join(q(x) for x in excl(l)))
         else:
             attack = _t('Extension を分ける対立は前提の側にある（{b} で何が働かないかを mext explain でたどる）',
                         'the conflict that splits the Extensions lies in the premises (trace with mext explain what fails in {b})',

@@ -1301,5 +1301,78 @@ expect -"甲は本件賃貸借を解除できる"
         check('explain: --depth を指定すると従来どおり打ち切り、--depth の案内を添える', '--depth を大きくすると' in _o.getvalue(), _o.getvalue())
     finally:
         os.chdir(_cwd)
+
+# --- 同じ問いへの答えの一覧、択一（:: 択一 / :: exclusive）（0.11.0）
+with tempfile.TemporaryDirectory() as _d:
+    for _x in ('rival_answers.matcha', 'rival_answers.mext'):
+        shutil.copy(os.path.join(EX, _x), _d)
+    for _x in ('rival_en.matcha', 'rival_en.mext'):
+        shutil.copy(os.path.join(TC, _x), _d)
+    _mx = os.path.join(_d, 'rival_answers.mext')
+
+    def _run(*a):
+        o = io.StringIO()
+        with contextlib.redirect_stdout(o), contextlib.redirect_stderr(io.StringIO()):
+            core.main(list(a))
+        return o.getvalue()
+    _s = _run('summary', _mx)
+    check('summary: 同じ文言の論点を一つの問いにまとめ、Extension ごとに採られた・退けられたを示す',
+          _s.count('### ? もとの船と同じ船であるとは、どういうことか') == 1
+          and '| 連続型 | %途切れなく船として在りつづけていること | もとの船は、修理を続けた船である〔もとの船〕 | 採られた | 退けられた |' in _s
+          and '〔もとの船〕 | 退けられた | 採られた |' in _s and '〔もとの船〕 | 採られた | 採られた |' in _s, _s)
+    check('summary: 退けられた答えの論点に、その答えを使う主張が退けられる Extension を添える',
+          'この答えを使う主張「材料型」は E1 で退けられる' in _s and '主張「登録型」は' not in _s, _s)
+    check('summary: 結論が分かれるのが択一の宣言のためなら、そう注記する', '**分かれるのは択一の宣言（p10）のため**' in _s, _s)
+    _th = theory(_mx)
+    check('択一: 並べた主張の結論も最終的な結論のまま', len(core.final_conclusions(_th)) == 3)
+    check('択一: 並んだ主張の結論には対立があると数え、並ばない主張は数えない',
+          [core.opposed(_th, core.lit_from_text(_th, t)) for t in ('もとの船は、修理を続けた船である', '港の登録の上では、修理を続けた船をもとの船として扱う')] == [True, False])
+    check('conflicts: 択一の主張どうしの衝突を見つける', '#連続型 [連続型] | 「修理' in _run('conflicts', _mx))
+    check('points: 択一で分かれる結論の攻めどころは宣言を指す', '答えを択一とする宣言（「択一 $連続型 | $材料型」）' in _run('points', _mx).replace('\\|', '|'))
+    check('lint: 択一に並べた主張は行き止まりに数えない', '連続型' not in ''.join(l for l in _run('lint', _mx).splitlines() if '行き止まり' in l))
+    _src = open(os.path.join(_d, 'rival_answers.matcha'), encoding='utf-8').read()
+
+    def _variant(name, matcha, ai='', extra=''):
+        open(os.path.join(_d, name + '.matcha'), 'w', encoding='utf-8').write(matcha)
+        f = os.path.join(_d, name + '.mext')
+        _run('init', os.path.join(_d, name + '.matcha'), '-o', f)
+        s = open(f, encoding='utf-8').read().replace('[ai]\n', '[ai]\n' + ai, 1).replace('[extra]\n', '[extra]\n' + extra, 1)
+        open(f, 'w', encoding='utf-8').write(s)
+        _run('solve', f)
+        return f
+    _none = _src.replace(':: 択一 $連続型 | $材料型\n', '')
+    _f0 = _variant('none', _none)
+    _s = _run('summary', _f0)
+    check('択一がなければ、両立する答えは一緒に採られる', 'Extension 1 個' in _s and '択一の宣言はない' in _s and '退けられた |' not in _s, _s)
+
+    def _exts(f):
+        t = theory(f)
+        lits = [k for k, x in t.atoms.items() if x.kind in ('claim', 'concl')]
+        return {frozenset(t.lit_text(l) for l in E if t.lit_text(l).lstrip('¬') in lits) for E in core.solve(t)[0]}
+    _f1 = _variant('extra', _none, extra='択一 "連続型" | "材料型"  ; 原文にない\n')
+    _f2 = _variant('rules', _none, extra='rule "連続型" -> -"材料型"\nrule "材料型" -> -"連続型"\n')
+    check('択一: Matcha の宣言・[extra] の宣言・対ごとの規則は、同じ Extension になる', _exts(_mx) == _exts(_f1) == _exts(_f2) and len(_exts(_mx)) == 2)
+    check('[extra] の択一は、補った前提と示す', '（[extra]。補った前提）' in _run('summary', _f1))
+    _f3 = _variant('en', _none, extra='exclusive "連続型" | "材料型"\n')
+    check('[extra] exclusive は択一と同じ', _exts(_f3) == _exts(_mx))
+    for _w in ('択一 $連続型 | $材料型', 'exclusive $連続型 | $材料型'):
+        _f4 = _variant('sup', _src, ai=f'supplied "{_w}"  ; 原文は一隻だけとは言っていない\n')
+        _t4 = theory(_f4)
+        _c4 = [c for c in analysis.candidates(_t4) if c.kind == 'exclusive']
+        check(f'択一の宣言は supplied と記録できる（{_w.split()[0]}）', len(_c4) == 1 and _c4[0].supplied and not _t4.supplied_unresolved
+              and '。補った前提）' in _run('summary', _f4))
+    _f5 = _variant('bad', _none, extra='択一 "連続型" | "もとの船は、古い板を組み直した船である"\n')
+    _m5 = core.MextFile(_f5).load()
+    core.build(_m5)
+    check('[extra] の択一に主張でないものを並べるとエラー', any('主張' in e for e in _m5.errs), str(_m5.errs))
+    _s = _run('diff', _f0, _mx)
+    check('diff: 択一の宣言の増減を示す', '## 択一の宣言' in _s and '＋ 択一 $連続型 | $材料型' in _s, _s)
+    try:
+        _s = _run('summary', os.path.join(_d, 'rival_en.mext'), '--lang', 'en')
+        check('英語: :: exclusive と :: priority が効き、優先される答えだけが採られる',
+              '2 Extension(s) (1 preferred)' in _s and '| material | %being made of the original planks' in _s and '| defeated |' in _s
+              and 'Declared exclusive: “exclusive $material | $continuity”' in _s, _s)
+    finally:
+        core.set_lang('ja')
 print(f'失敗 {fail} 件')
 sys.exit(1 if fail else 0)

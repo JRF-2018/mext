@@ -1,0 +1,7 @@
+:: 優先 $a < $b
+:: exclusive $a
+:: 択一 $a | $x | $a | $r
+:: 択一の話（ただの見出し）
+:: Priority of claims
+#a <= 甲: ( %p as r <= 事実一@評価一 ) >> 結論一 as a
+#b <= 甲: ( %p <= 事実二@評価二 ) >> 結論二 as b

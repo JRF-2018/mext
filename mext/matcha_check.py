@@ -12,7 +12,8 @@ Matcha-D は本レポートによる最小拡張:
     ... !> $ラベル            … この主張はラベルの主張の「例外」である（例外が勝つ）
     "要件"                    … 「要件」の別表記（英文のため。要素の先頭に置いたときだけ）
     >> not 結論 / >> !結論    … 結論の古典否定（>> の直後に置いたときだけ演算子。両者は同じ意味）
-    :: 優先 $d2 > $d1         … 例外関係とは別に優先順位だけを宣言する注釈行（任意）
+    :: 優先 $d2 > $d1         … 例外関係とは別に優先順位だけを宣言する注釈行（任意）。英語は :: priority
+    :: 択一 $a | $b | $c      … 並べた主張は高々一つしか成り立たないという宣言（任意）。英語は :: exclusive
 
 使い方:
     matcha-check FILE.matcha            # エラー・警告の一覧（エラーがあれば終了コード 1）
@@ -53,20 +54,23 @@ STOP1 = set(OPS1)
 LABEL_CHARS = r'[^\s<>=~!&|@^:()「」"$]+'
 AS_RE = re.compile(r'\s+as\s+(' + LABEL_CHARS + r')\s*(?=$|<=|>>|~>|=>|!>|&|\||@|\^|:|\))')
 AS_LINE_START_RE = re.compile(r'as\s+(' + LABEL_CHARS + r')\s*(?=$|<=|>>|~>|=>|!>|&|\||@|\^|:|\))')
-PRIORITY_RE = re.compile(r'^(?:優先|priority)\s+\$(' + LABEL_CHARS + r')\s*>\s*\$(' + LABEL_CHARS + r')\s*$')   # :: priority は英語の別表記
+PRIORITY_RE = re.compile(r'^(?:優先|(?i:priority))\s*\$(' + LABEL_CHARS + r')\s*>\s*\$(' + LABEL_CHARS + r')\s*$')   # :: priority は英語の別表記
+EXCLUSIVE_RE = re.compile(r'^(択一|(?i:exclusive))\s*(\$' + LABEL_CHARS + r'(?:\s*\|\s*\$' + LABEL_CHARS + r')+)\s*$')   # :: exclusive は英語の別表記
+# 宣言のつもりで書いたのに形が合わない見出し（黙って見出しになると、優先・択一が効いていないことに気づけない）
+DECL_LIKE_RE = re.compile(r'^(優先|択一|(?i:priority|exclusive))\s*\$')
 
 
 class Tok:
     __slots__ = ('type', 'value', 'line', 'col', 'indent', 'first', 'extra', 'qchar')
 
     def __init__(self, type_, value, line, col, indent=0, first=False, extra=None):
-        self.type = type_      # NL, SECTION, PRIORITY, OP, LPAREN, RPAREN, QUOTE, SIGIL, MARK, REF, AS, NOT, TEXT, EOF
+        self.type = type_      # NL, SECTION, PRIORITY, EXCLUSIVE, OP, LPAREN, RPAREN, QUOTE, SIGIL, MARK, REF, AS, NOT, TEXT, EOF
         self.value = value
         self.line = line
         self.col = col
         self.indent = indent   # NL: その行のインデント幅
         self.first = first     # その行の最初のトークンか
-        self.extra = extra     # QUOTE: 」の後の接尾テキスト
+        self.extra = extra     # QUOTE: 」の後の接尾テキスト / EXCLUSIVE: 書かれた語（択一 / exclusive）
         self.qchar = '「'      # QUOTE: 「」か ""か
 
     def __repr__(self):
@@ -136,8 +140,21 @@ class Lexer:
                 m = PRIORITY_RE.match(content)
                 if m:
                     self.toks.append(Tok('PRIORITY', (m.group(1), m.group(2)), lineno, col0 + 1, first=True))
-                else:
-                    self.toks.append(Tok('SECTION', content, lineno, col0 + 1, first=True))
+                    continue
+                m = EXCLUSIVE_RE.match(content)
+                if m:
+                    labels = [x.strip()[1:] for x in m.group(2).split('|')]
+                    self.toks.append(Tok('EXCLUSIVE', labels, lineno, col0 + 1, first=True, extra=m.group(1).lower()))
+                    continue
+                m = DECL_LIKE_RE.match(content)
+                if m:
+                    pri = m.group(1).lower() in ('優先', 'priority')
+                    self.diags.append(Diag('warning', lineno, col0 + 1, _t(
+                        '「:: {k}」の宣言の形に合わないので、ただの見出しとして読みました（効いていません）。書式は {f}',
+                        'this “:: {k}” line does not have the form of a declaration and was read as a plain heading (it has no effect). The form is {f}',
+                        k=m.group(1), f=(_t(':: 優先 $勝つ方 > $負ける方', ':: priority $winner > $loser') if pri
+                                         else _t(':: 択一 $甲 | $乙 | $丙', ':: exclusive $a | $b | $c')))))
+                self.toks.append(Tok('SECTION', content, lineno, col0 + 1, first=True))
                 continue
             paren_depth = self.lex_line(stripped, lineno, col0, paren_depth)
         self.toks.append(Tok('EOF', None, len(self.text.splitlines()) + 1, 1))
@@ -304,7 +321,7 @@ class Lexer:
 # ---------------------------------------------------------------------------
 class Node:
     def __init__(self, kind, tok, line_indent, is_root):
-        self.kind = kind            # document section claim req issue plain ref fact group priority
+        self.kind = kind            # document section claim req issue plain ref fact group priority exclusive
         self.line = tok.line if tok else 0
         self.col = tok.col if tok else 0
         self.line_indent = line_indent
@@ -467,6 +484,10 @@ class Parser:
                 self.adv()
                 item = Node('priority', t, self.cur_indent, True)
                 item.head = list(t.value)
+            elif t.type == 'EXCLUSIVE':
+                self.adv()
+                item = Node('exclusive', t, self.cur_indent, True)
+                item.head, item.suffix = list(t.value), t.extra
             elif self.optype(t) in CONT_OPS or t.type in ('AS', 'NOT'):
                 hint = ''
                 # 同じ行で <= の後に「…」が来ていれば、事実の文が「 で始まって要件と読まれた可能性が高い
@@ -818,7 +839,15 @@ def check_semantics(doc, diags):
         if n.kind == 'priority':
             for e in n.head:
                 if e not in labels:
-                    diags.append(Dn('error', n, _t('優先の対象 ${e} は定義されていません', 'the target ${e} of 優先 is not defined', e=e)))
+                    diags.append(Dn('error', n, _t('優先の対象 ${e} は定義されていません', 'the target ${e} of :: priority is not defined', e=e)))
+        if n.kind == 'exclusive':
+            for e in n.head:
+                if e not in labels:
+                    diags.append(Dn('error', n, _t('択一の対象 ${e} は定義されていません', 'the member ${e} of :: exclusive is not defined', e=e)))
+                elif labels[e].kind != 'claim':
+                    diags.append(Dn('error', n, _t('択一に並べられるのは主張（#）のラベルだけです: ${e}', 'only labels of claims (#) can be listed in :: exclusive: ${e}', e=e)))
+            for e in sorted({x for x in n.head if n.head.count(x) > 1}):
+                diags.append(Dn('error', n, _t('択一に ${e} が二度書かれています', '${e} is listed twice in :: exclusive', e=e)))
         if n.kind == 'issue' and n.norm is None and n.conclusion is None and n.application is None and n.reason is None:
             diags.append(Dn('warning', n, _t('論点（?）に規範（=>）も結論（>>）もありません', 'an issue (?) has neither a norm (=>) nor a conclusion (>>)')))
         if n.facts is not None:
@@ -899,6 +928,8 @@ def fmt_head(n):
         s = f':: {n.head}'
     elif n.kind == 'priority':
         s = _t(':: 優先 ${a} > ${b}', ':: priority ${a} > ${b}', a=n.head[0], b=n.head[1])
+    elif n.kind == 'exclusive':
+        s = _t(':: 択一 ', ':: exclusive ') + ' | '.join(f'${x}' for x in n.head)
     elif n.kind == 'group':
         s = f'{m}({n.op})'
     else:

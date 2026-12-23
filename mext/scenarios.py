@@ -549,8 +549,9 @@ def conflicts(th, maxsize='auto', limit=200, keep_facts=False, kinds=('concl',))
     up = reach(th, list(fixed) + [x for a in cands for x in (a, -a)])
     # 結論ごとに、結論とその否定の支えを合わせた無矛盾な組の、最小の大きさ
     pairs = {}
+    excl = {m for x in th.exclusives for m in x['members']}      # 択一に並んだ主張どうしの衝突は、結論の否定としては現れない
     for a in sorted(th.atoms.values(), key=lambda a: a.id):
-        if a.kind not in kinds or not sup.get(a.id) or not sup.get(-a.id):
+        if (a.kind not in kinds and a.id not in excl) or not sup.get(a.id) or not sup.get(-a.id):
             continue
         sets = []
         for s1 in sup[a.id]:

@@ -37,6 +37,11 @@
   "error": 4,
   "warning": 0
  },
+ "tests/corpus_neg/matchad_bad_declarations.matcha": {
+  "error": 3,
+  "warning": 2,
+  "note": ":: 優先 / :: 択一 の形に合わない宣言は警告（黙って見出しにしない）、未定義・主張でないラベル・重複はエラー"
+ },
  "tests/corpus_neg/empty_group.matcha": {
   "error": 0,
   "warning": 1,

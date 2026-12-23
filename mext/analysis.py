@@ -125,6 +125,7 @@ class Cand:
 KIND_JA = _L({'eval': ('評価', 'evaluation'), 'eval-all': ('評価（判断ごと。すべてのあてはめ）', 'evaluation (the whole judgment, all applications)'),
               'eval-one': ('評価（あてはめ一か所）', 'evaluation (one application)'), 'issue': ('論点', 'issue'), 'reason': ('理由', 'reason'),
               'extra': ('追加のデフォルト', 'added default'), 'claim': ('主張', 'claim'), 'fact': ('事実', 'fact'),
+              'exclusive': ('択一の宣言', 'exclusiveness declaration'),
               'extra-fact': ('追加の事実', 'added fact'), 'fact-仮定': ('事実（仮定）', 'fact (assumption)'),
               'fact-著者の主張': ('事実（著者の主張）', "fact (author's claim)"),
               'supplied-req': ('補った要件（外すと、満たすとみなす）', 'supplied requirement (removing it treats it as met)')})
@@ -140,7 +141,7 @@ def candidates(th, facts=False):
         if d.kind == 'eval':
             multi.setdefault(d.concl[0], []).append(d)
     for d in th.defaults.values():
-        if d.kind in ('eval', 'issue', 'reason', 'extra', 'claim'):
+        if d.kind in ('eval', 'issue', 'reason', 'extra', 'claim', 'exclusive'):
             if d.kind == 'eval':
                 text = th.lit_text(d.concl[0])
                 # 実際に効いた審査（"@評価" などの別名で書かれた review も含む）
@@ -209,6 +210,8 @@ def mark_supplied(th, cands):
             names |= {d.name}
         if c.kind == 'supplied-req':
             names |= req_names(th, c.key[1])
+        if c.kind == 'exclusive':
+            names |= {t for t in sup if th.aliases.get(t) == {th.defaults[c.key[1]].concl[0]}}      # 択一 / exclusive / :: のどの書き方でも
         for t in sup:
             if t in names:
                 c.supplied = True
@@ -947,6 +950,79 @@ def review_note(th, c):
     return ''
 
 
+def answer_state(th, x, E):
+    """論点の答えが、Extension E で採られたか: 論点を要件に持つ主張が成り立つかで決める。
+    adopted 採られた / defeated 中身も要件もそろうのに退けられた / unmet ほかの要件が足りない / fails 答えの中身が成り立たない"""
+    if x['q'] not in E:
+        return 'fails'
+    if x['owner'] is None or x['owner'] in E:
+        return 'adopted'
+    d = next((d for d in th.defaults.values() if d.kind == 'claim' and d.concl[0] == x['owner']), None)
+    return 'defeated' if d is not None and all(p in E for p in d.pre) else 'unmet'
+
+
+ANSWER_JA = _L({'adopted': ('採られた', 'adopted'), 'defeated': ('退けられた', 'defeated'),
+                'unmet': ('ほかの要件が足りない', 'another requirement is missing'), 'fails': ('答えの中身が成り立たない', 'the answer itself fails')})
+
+
+def owner_name(th, l):
+    """主張の短い名前（ラベル。なければ主張の文言）"""
+    return next((k for k, v in th.labels.items() if v == l), None) or th.lit_text(l)
+
+
+def preferred_indexed(exts, pref):
+    return [(i, E) for i, (E, p) in enumerate(zip(exts, pref), 1) if p and E != INCONSISTENT]
+
+
+def same_question_lines(th, exts, pref):
+    """同じ文言の論点（? …）に、複数の主張が答えているとき、問いごとに答えを並べ、preferred Extension ごとに採られたかを示す"""
+    groups = {}
+    for x in getattr(th, 'issue_status', []):
+        if x['owner'] is not None:
+            groups.setdefault(x['bare'], []).append(x)
+    PE = preferred_indexed(exts, pref)
+    out = []
+    for bare, xs in groups.items():
+        owners = list(dict.fromkeys(x['owner'] for x in xs))
+        if len(owners) < 2 or not PE:
+            continue
+        if not out:
+            out = ['', _t('## 同じ問いへの答え', '## Answers to the same question'), '',
+                   _t('同じ文言の論点（?）をまとめたもの。「採られた」は、その答えを要件に持つ主張が、その preferred Extension で成り立つこと。'
+                      '「退けられた」は、要件はそろっているが、対立する主張のために成り立たないこと。',
+                      'Issues (?) with the same wording are grouped. “Adopted” means that the claim requiring the answer holds in that preferred Extension; '
+                      '“defeated” means that its requirements are met but an opposing claim keeps it from holding.')]
+        states = {i: [answer_state(th, x, E) for x in xs] for i, E in PE}
+        wide = len(PE) <= 6
+        kinds = [k for k in ('adopted', 'defeated', 'unmet', 'fails') if k in ('adopted', 'defeated') or any(k in v for v in states.values())]
+        cols = [f'E{i}' for i, _ in PE] if wide else [ANSWER_JA[k] for k in kinds]
+        out += ['', f'### {bare}', '',
+                '| ' + ' | '.join([_t('答え（主張）', 'answer (claim)'), _t('規範（=>）', 'norm (=>)'), _t('主張の結論', 'conclusion of the claim')] + cols) + ' |',
+                '|' + '---|' * (3 + len(cols))]
+        for n, x in enumerate(xs):
+            d = next((d for d in th.defaults.values() if d.kind in ('claim', 'failure') and x['owner'] in map(abs, d.just) and len(d.concl) > (d.kind == 'claim')), None)
+            c = th.lit_text(d.concl[1] if d.kind == 'claim' else d.concl[0]) if d is not None else '—'
+            cells = [ANSWER_JA[states[i][n]] for i, _ in PE] if wide else \
+                [', '.join(f'E{i}' for i, _ in PE if states[i][n] == k) or '—' for k in kinds]
+            out.append('| ' + ' | '.join(esc(t) for t in [owner_name(th, x['owner']), x['norm'] or '—', c] + cells) + ' |')
+        ex = [e for e in th.exclusives if len(set(e['members']) & set(owners)) >= 2 and any(e['atom'] in d.concl for d in th.defaults.values())]
+        out.append('')
+        if ex:
+            def src(e):
+                at = '[extra]' if e['extra'] else where(th, e['line'], e['file'])
+                sup = e['extra'] or th.lit_text(e['atom']) in supplied_texts(th)
+                return _t('（{a}{s}）', ' ({a}{s})', a=at, s=_t('。補った前提', ', supplied') if sup else '')
+            out.append(_t('択一の宣言: ', 'Declared exclusive: ') + join(q(th.lit_text(e['atom'])) + src(e) for e in ex))
+        else:
+            out.append(_t('択一の宣言はない（答えどうしが両立すれば、一緒に採られる）', 'No exclusiveness is declared (compatible answers can be adopted together)'))
+    return out
+
+
+def supplied_texts(th):
+    """[ai] の supplied に書かれた文言が指す原子の文言"""
+    return {th.lit_text(l) for t in getattr(th, 'supplied', {}) for l in th.aliases.get(t, ())} | set(getattr(th, 'supplied', {}))
+
+
 def issue_answer_lines(th, exts, pref):
     """論点の答えの十分さ（論点ごとの「答えとして足りる」の評価。@ がなければ自動で作る）"""
     iss = getattr(th, 'issue_status', [])
@@ -964,7 +1040,11 @@ def issue_answer_lines(th, exts, pref):
         st = x['review'] or _t('未審査', 'unreviewed')
         ev = _t('@ なし（自動）', 'no @ (automatic)') if x.get('auto') else join('@' + e for _, e in x['evals'])
         miss = (_t('。書かれていないもの: ', '. Not written: ') + join(x['missing'])) if x['missing'] else ''
-        out.append(f'- {q(x["key"])} 〔{st}〕 {ev}: ' + _t('論点の中身は{h}', 'the issue itself {h}', h=hold) + miss
+        # 論点の中身が成り立っても、その答えを使う主張が退けられていれば、答えは採られていない
+        lost = [f'E{i}' for i, E in preferred_indexed(exts, pref) if answer_state(th, x, E) == 'defeated']
+        rej = (_t('。ただし、この答えを使う主張{k}は {e} で退けられる', '. However, the claim using this answer, {k}, is defeated in {e}',
+                  k=q(owner_name(th, x['owner'])), e=', '.join(lost)) if lost else '')
+        out.append(f'- {q(x["key"])} 〔{st}〕 {ev}: ' + _t('論点の中身は{h}', 'the issue itself {h}', h=hold) + rej + miss
                    + (_t('。AI の理由: {w}', '. AI’s reason: {w}', w=x['note']) if x['note'] else '')
                    + _t('（{l}）', ' ({l})', l=where(th, x['line'], x['file'])))
     rest = len(iss) - len(shown)
@@ -1064,6 +1144,11 @@ def summary_md(th, mf, path):
                             'Check whether the source prefers one side (if so, write :: priority; if it leaves the question open, that is the state of its argument). '
                             'The decisive column lists premises whose removal leaves no preferred Extension containing it (dependencies within that reading)',
                             a=', '.join(ins), b=', '.join(outs)))
+            ex = [cid for cid, x in res.get('appear', []) if x == l and cands[cid].kind in ('exclusive', 'extra')
+                  and any(e['atom'] in th.defaults[cands[cid].key[1]].concl for e in th.exclusives)]
+            if ex:
+                notes.append(_t('**分かれるのは択一の宣言（{i}）のため**で、外すとすべての preferred Extension で成り立つ',
+                                '**it splits because of the exclusiveness declaration ({i})**; without it, it holds in every preferred Extension', i=', '.join(ex)))
         elif st0 != 'holds' and [cid for cid, x in res.get('appear', []) if x == l and cands[cid].kind == 'supplied-req']:
             sr = [cid for cid, x in res['appear'] if x == l and cands[cid].kind == 'supplied-req']
             notes.append(_t('**書き起こした者が補った要件（{i}）のために成り立たない**。それを満たすとみなすと成り立つ',
@@ -1120,6 +1205,7 @@ def summary_md(th, mf, path):
                        + _t('（{l}{s}）', ' ({l}{s})', l=where(th, line, af), s=(' / ' + sn) if sn else ''))
         out.append(_t('（doubtful でも推論は止まらない。争うなら、あてはめを `事実@評価` の形に書き直すと、感度分析で外せる）',
                       '(doubtful does not stop inference. To contest it, rewrite the application as `fact@evaluation` so that the sensitivity analysis can remove it)'))
+    out += same_question_lines(th, exts, pref)
     out += issue_answer_lines(th, exts, pref)
     sj = shared_judgments(res)
     if sj:
@@ -1315,7 +1401,7 @@ def lint(th, mf, exts=None, pref=None):
         for n in walk(doc):
             if n.kind == 'ref':
                 refs.add(n.head)
-            if n.kind == 'priority':
+            if n.kind in ('priority', 'exclusive'):
                 refs.update(n.head)
             for e in getattr(n, 'excepts', []) or []:
                 refs.add(e)
@@ -1665,6 +1751,9 @@ def diff_md(pa, pb, ta, tb, mfa, mfb, kinds, sens=True):
             out.append(f'- {q(x)}')
             out += [_t('  - 依存しなくなった: ', '  - no longer depends on: ') + y for y in gone]
             out += [_t('  - 新たに依存する: ', '  - newly depends on: ') + y for y in new_]
+    xa, xb = ({t.lit_text(e['atom']) for e in t.exclusives} for t in (ta, tb))
+    if xa != xb:
+        out += ['', _t('## 択一の宣言', '## Exclusiveness declarations'), ''] + [f'- ＋ {x}' for x in sorted(xb - xa)] + [f'- － {x}' for x in sorted(xa - xb)]
     if ta.priority != tb.priority:
         out += ['', _t('## 優先順位', '## Priorities'), ''] + [f'- ＋ {a} > {b}' for a, b in sorted(tb.priority - ta.priority)] \
             + [f'- － {a} > {b}' for a, b in sorted(ta.priority - tb.priority)]

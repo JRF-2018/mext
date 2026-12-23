@@ -1,0 +1,24 @@
+:: Rival answers to one question, with :: exclusive and :: priority
+#Same material <= the original ship: (
+    ? What makes a ship the same ship
+      ~> a thing is the sum of its parts
+      => %being made of the original planks
+        <= the old planks were collected and put together again@this is the original material
+) >> the original ship is the one rebuilt from the old planks as material
+
+#Continuity <= the original ship: (
+    ? What makes a ship the same ship
+      ~> a thing survives gradual change
+      => %having an unbroken history as a ship
+        <= the repaired ship kept sailing during the repairs@the history is unbroken
+) >> the original ship is the repaired one as continuity
+
+#Registry <= the original ship: (
+    ? What makes a ship the same ship
+      ~> the port only needs to tell ships apart
+      => %keeping the name and the registration
+        <= the repaired ship kept the name and the registration@the registration is unbroken
+) >> the port treats the repaired ship as the original one as registry
+
+:: exclusive $material | $continuity
+:: priority $continuity > $material
