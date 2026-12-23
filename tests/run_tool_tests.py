@@ -1428,6 +1428,15 @@ with tempfile.TemporaryDirectory() as _d:
           _st(_t0, _c) == 'holds' and '**答えとして足りない（reject）とした論点を通っている**: 「常識の答え／? 常識では' in _row(_t0), _row(_t0))
     _t0 = _th(_x, _q + 'ok\n')
     check('summary: 答えが ok なら印は付かない', 'を通っている' not in _row(_t0), _row(_t0))
+    _x, _c = _guide('### 2.5', '### 2.6', 'as 雪'), 'このAIを、狼の見張りに使ってよい'
+    _t0 = _th(_x)
+    _r0 = (_st(_t0, 'このAIは、背景の雪で見分けている'), _st(_t0, _c))
+    _t1 = _th(_x, 'review "@背景の雪を覚えたとすれば説明できる" reject\n')
+    check('手引き §2.5: 何を学んだと見るかで、使ってよいかが変わる',
+          _r0 == ('holds', 'neg') and (_st(_t1, 'このAIは、狼の形で見分けている'), _st(_t1, _c)) == ('holds', 'holds'))
+    _x, _c = _guide('### 2.5', '### 2.6', 'as 不考慮'), 'この段階の学習では、神は全知全能とみなせる'
+    check('手引き §2.5: 「考慮しなくてよい」を reject すると、反例が戻って結論が倒れる',
+          [_st(_th(_x, r), _c) for r in ('', 'review "@この逆説は、いまの目的には要らない" reject\n')] == ['holds', 'neg'])
     _ds = core.mc.check_text('#A <= 甲: ( ? 問い ~> 理由だ@理由の評価 => %規範 <= 事実だ@事実の評価 ) >> 結論 as A\n')[1]
     check('構文チェッカ: ~> の理由に付けた @評価 は読まれないと警告する', len(_ds) == 1 and '~>' in _ds[0].msg, '; '.join(map(str, _ds)))
 print(f'失敗 {fail} 件')
