@@ -1374,5 +1374,46 @@ with tempfile.TemporaryDirectory() as _d:
               and 'Declared exclusive: “exclusive $material | $continuity”' in _s, _s)
     finally:
         core.set_lang('ja')
+
+# --- 手引き（writing_matcha.md §2.5・§2.11）の例が、書いてあるとおりに計算される（0.11.0）
+_g = open(os.path.join(HERE, '..', 'skills/matcha-analysis/references/writing_matcha.md'), encoding='utf-8').read()
+
+
+def _guide(start, end, key):
+    sec = _g[_g.index(start):_g.index(end)]
+    return next(b for b in sec.split('```')[1::2] if key in b).strip('\n') + '\n'
+
+
+with tempfile.TemporaryDirectory() as _d:
+    def _th(src, ai=''):
+        _, ds, _l = core.mc.check_text(src)
+        check('手引きの例に構文の指摘がない: ' + src.split('\n')[0][:20], not ds, '; '.join(map(str, ds)))
+        open(os.path.join(_d, 'g.matcha'), 'w', encoding='utf-8').write(src)
+        open(os.path.join(_d, 'g.mext'), 'w', encoding='utf-8').write('@mext 1\ntheory: g.matcha\n\n[ai]\n' + ai)
+        return theory(os.path.join(_d, 'g.mext'))
+
+    def _st(t, text):
+        sk, cr, _, _ = analysis.consequences(t)
+        return analysis.status(core.lit_from_text(t, text), sk, cr)
+    _t = _th(_guide('### 2.5', '### 2.6', '休校'))
+    check('手引き §2.5: 四つの型の結論がどれも成り立つ', all(_st(_t, x) == 'holds' for x in
+          ('甲を期間の途中で解雇できる', '甲は盲導犬と入店できる', '明日は休校にする', 'その色で塗ることは、契約の内容である')))
+    _x = _guide('### 2.5', '### 2.6', 'as 読み方')
+    check('手引き §2.5: 規範の選び方を reject すると結論が倒れる', _st(_th(_x), '甲は盲導犬と入店できる') == 'holds'
+          and _st(_th(_x, 'review "@除いて読むほうが、目的によく合う" reject\n'), '甲は盲導犬と入店できる') == 'none')
+    _x = _guide('### 2.5', '### 2.6', 'as 素朴型')
+    _t, _c = _th(_x), '神は全知全能とみなせる'
+    _p, _a = (core.lit_from_text(_t, x) for x in ('神は未来を知り、別様にもなしうるとされる', '予想が違えたとき記録を書き換えられる'))
+    check('手引き §2.5: 「あっても」の四通り（逆説だけなら倒れ、答えを足すと成り立つ）',
+          [_st(analysis.variant(_t, (), w), _c) for w in ([_p, _a], [_a], [_p], [])] == ['holds', 'neg', 'holds', 'holds'])
+    _x2 = _x.replace('どういうことか\n', 'どういうことか\n      ~> ($逆説)\n').replace('as 皇帝型 !> $逆説', 'as 皇帝型')
+    check('手引き §2.5: 結論を否定する逆説を ~> の理由にすると、答えは成り立たない', _x2 != _x and _st(_th(_x2), _c) == 'neg')
+    _t = _th(_guide('### 2.11', '### 2.12', 'as 長雨'))
+    check('手引き §2.11: 優先した説明だけが採られる', _st(_t, '売上減の原因は値上げである') == 'holds' and _st(_t, '売上減の原因は長雨である') == 'none')
+    _t = _th(_guide('### 2.11', '### 2.12', 'as 刑事'), 'review "@ほかの者が犯人だという説明は残らない" reject\n')
+    check('手引き §2.11: 刑事の評価を reject すると刑事の結論だけが倒れる',
+          _st(_t, '刑事裁判では、被告人を犯人と認める') == 'none' and _st(_t, '民事裁判では、被告人を犯人と認める') == 'holds')
+    _ds = core.mc.check_text('#A <= 甲: ( ? 問い ~> 理由だ@理由の評価 => %規範 <= 事実だ@事実の評価 ) >> 結論 as A\n')[1]
+    check('構文チェッカ: ~> の理由に付けた @評価 は読まれないと警告する', len(_ds) == 1 and '~>' in _ds[0].msg, '; '.join(map(str, _ds)))
 print(f'失敗 {fail} 件')
 sys.exit(1 if fail else 0)

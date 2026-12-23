@@ -850,6 +850,17 @@ def check_semantics(doc, diags):
                 diags.append(Dn('error', n, _t('択一に ${e} が二度書かれています', '${e} is listed twice in :: exclusive', e=e)))
         if n.kind == 'issue' and n.norm is None and n.conclusion is None and n.application is None and n.reason is None:
             diags.append(Dn('warning', n, _t('論点（?）に規範（=>）も結論（>>）もありません', 'an issue (?) has neither a norm (=>) nor a conclusion (>>)')))
+        if n.kind == 'issue' and n.reason is not None:
+            stack = [n.reason]
+            while stack:          # 参照（$ラベル）の先や要件の中までは見ない。理由の文と、その括弧に付いた @ だけ
+                x = stack.pop()
+                if x.kind in ('fact', 'group'):
+                    if x.eval:
+                        diags.append(Dn('warning', x, _t('~> の理由に付けた「@{e}」は読まれません（理由は評価を通さずに受け入れられる）。'
+                                                        '理由が規範を支えるかを争うなら、別の主張にして ~> ($ラベル) でつないでください',
+                                                        '“@{e}” on a reason after ~> has no effect (reasons are accepted without evaluation). '
+                                                        'To contest whether the reason supports the norm, write a separate claim and refer to it with ~> ($label)', e=x.eval)))
+                    stack += x.items
         if n.facts is not None:
             for x in (n.facts.items if n.facts.kind == 'group' else [n.facts]):
                 if x.kind == 'req' and x.quote:
