@@ -830,6 +830,10 @@ check('preferred: 優先されるデフォルトの前提を、優先されな�
       _pref([('高', ['a'], ['b'], ['b']), ('低', [], ['a'], ['a'])]) == [(['a', 'b'], True)])
 check('preferred: 結論が別に得られていても、優先されるデフォルトを下位のものが止めれば preferred でない',
       _pref([('高', [], ['x'], ['h']), ('低', [], ['-x'], ['-x'])], ['h']) == [(['h', '¬x'], False)])
+# --- 基準の文書のひな形の「許す判定:」の行を mext compare が読める（縮小の判定のひな形は 0.12.2）
+for _f, _v in (('criteria_template.md', ['A>B', 'B>A', 'A=B']), ('criteria_reduction_template.md', ['A>B', 'B>A', 'A=B', 'A<>B'])):
+    _got = compare.criteria_allowed(os.path.join(os.path.dirname(TC), '..', 'skills', 'mext-compare', 'references', _f))
+    check(f'compare: ひな形 {_f} の許す判定', _got == _v, str(_got))
 # --- compare --facts: 事実を抜いたときの答え（0.12.0）
 with tempfile.TemporaryDirectory() as d:
     def rd(name, src):
