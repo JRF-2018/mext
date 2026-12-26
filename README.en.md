@@ -140,6 +140,7 @@ mext verify examples/tweety.mext [--skeptical]    # verify the Extensions claime
 mext lean examples/tweety.mext                    # Lean proof (checkable with lean; no Mathlib needed)
 mext summary X.mext                               # one-screen summary: final conclusions, decisive premises, points of contention, scope
 mext sensitivity X.mext                           # sensitivity: which premises a conclusion depends on
+mext sensitivity X.mext --additions               # the reverse: which facts not stated so far would overturn a conclusion
 mext connectives X.mext                           # sensitivity to AND / OR
 mext scenarios examples/sublease_scenarios.mext   # run several cases ([scenario]) on one set of norms and check expectations
 mext scenarios NEW.mext --against OLD.mext        # run the same cases on an old transcription too (regression check for amendments)

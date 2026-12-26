@@ -1596,6 +1596,93 @@ with tempfile.TemporaryDirectory() as _d:
     finally:
         core.set_lang('ja')
 
+# --- 足すと覆る事実: sensitivity --additions と summary の注意（0.15.0。religious_studies からの提案）
+with tempfile.TemporaryDirectory() as _d:
+    from mext import additions as _ad
+
+    def _run(*a):
+        o = io.StringIO()
+        with contextlib.redirect_stdout(o), contextlib.redirect_stderr(io.StringIO()):
+            core.main(list(a))
+        return o.getvalue()
+
+    def _mk(name, src, tail=''):
+        check(f'additions の試験の理論 {name} に構文エラーがない', not [x for x in core.mc.check_text(src)[1] if 'error' in str(x)], str(core.mc.check_text(src)[1]))
+        open(os.path.join(_d, name + '.matcha'), 'w', encoding='utf-8').write(src)
+        f = os.path.join(_d, name + '.mext')
+        open(f, 'w', encoding='utf-8').write(f'@mext 1\ntheory: {name}.matcha\n\n{tail}')
+        return f
+
+    def _hits(th, text, r=None):
+        l = core.lit_from_text(th, text)
+        return {(frozenset(th.lit_text(x) for x in s), w) for s, w in (r or _ad.additions(th))['per'][l]}
+    # 固い結論と、二つの事実がそろうと覆る結論（提案の例の形）
+    _src = ('#固い <= 甲: (\n    %根拠 <= 固い事実\n) >> 固い結論 as 固い\n\n'
+            '#推定 <= 甲: (\n    %外見 <= 外見の事実@外見で足りる\n) >> 推定の結論 as 推定\n\n'
+            '#反証 <= 甲: (\n    %反証一 <= 反証の事実一\n    %反証二 <= 反証の事実二\n) >> not 推定の結論 as 反証 !> $推定\n')
+    _f = _mk('p', _src, '[scenario in]\ndrop "反証の事実一"\ndrop "反証の事実二"\n\n[scenario no]\ndrop "反証の事実一"\nfact -"反証の事実一"\n')
+    _t = analysis.load(_f, 'in')[1]
+    check('additions: 外した事実がそろうと否定に転じる組を、極小で一つだけ示す', _hits(_t, '推定の結論') == {(frozenset({'反証の事実一', '反証の事実二'}), 'neg')}, str(_hits(_t, '推定の結論')))
+    check('additions: 何を足しても残る結論には組がない', _hits(_t, '固い結論') == set())
+    check('additions: 否定がすでに言われている事実は足さない', _hits(analysis.load(_f, 'no')[1], '推定の結論') == set())
+    check('additions: もとの理論を変えない', '反証の事実一' not in {_t.lit_text(l) for l in _t.W})
+    _s = _run('sensitivity', _f, '--scenario', 'in', '--additions')
+    check('sensitivity --additions の出力', '| 推定の結論〔甲〕 | 否定に転じる | {a1, a2} |' in _s and '| 固い結論〔甲〕 | — | — |' in _s and '確実だという意味ではない' in _s, _s)
+    check('sensitivity: --additions がなければ節は出ない', '足すと覆る' not in _run('sensitivity', _f, '--scenario', 'in'))
+    _s = _run('summary', _f, '--scenario', 'in')
+    check('summary: 覆る結論にだけ注意を付け、範囲を添える', _s.count('**足すと覆る事実がある**（1 組') == 1 and '- 足すと覆る事実の範囲: 候補 2 個' in _s
+          and '足すと覆る' not in next(l for l in _s.splitlines() if l.startswith('| 固い結論')), _s)
+    check('summary: 候補がなければ何も出さない', '足すと覆る' not in _run('summary', _f))
+
+    # 立証されていない例外の要件、覆り方の違い（優先がなければ分かれる、例外が結論を持たなければ成り立たなくなるだけ）
+    _src = ('#原則 <= 甲: (\n    %原則の要件 <= 原則の事実@原則にあたる\n) >> 許される as 原則\n\n'
+            '#例外 <= 甲: (\n    %例外の要件\n) >> not 許される as 例外 !> $原則\n\n'
+            '#異論 <= 甲: (\n    %異論の要件\n) >> not 許される as 異論\n\n'
+            '#適用除外 <= 甲: (\n    %除外の要件\n) >> この規則は適用されない as 除外 !> $原則\n')
+    _t = theory(_mk('e', _src))
+    _h = {next(iter(s)).split('／')[-1]: w for s, w in _hits(_t, '許される') if len(s) == 1}
+    check('additions: 立証の手段のない要件も候補にし、覆り方を分ける', _h == {'%例外の要件': 'neg', '%異論の要件': 'split', '%除外の要件': 'lost'}, str(_h))
+
+    # 足した事実が、結論を守っていた別の例外を止めて覆る場合と、打ち負かされていた反論と同じ結論を別の経路で導く場合
+    _src = ('#原則 <= 甲: (\n    %原則の要件 <= 原則の事実@原則にあたる\n) >> 許される as 原則\n\n'
+            '#反論 <= 甲: (\n    %反論の要件 <= 反論の事実@反論になる\n) >> not 許される as 反論 !> $原則\n\n'
+            '#再反論 <= 甲: (\n    %再反論の要件 <= 再反論の事実@再反論になる\n) >> 反論は採れない as 再反論 !> $反論\n\n'
+            '#再々反論 <= 甲: (\n    %再々反論の要件\n) >> 再反論は採れない as 再々反論 !> $再反論\n\n'
+            '#別の反論 <= 甲: (\n    %別の反論の要件\n) >> not 許される as 別の反論 !> $原則\n')
+    _t = theory(_mk('c', _src))
+    _h = {next(iter(s)).split('／')[-1]: w for s, w in _hits(_t, '許される') if len(s) == 1}
+    check('additions: 守っていた再反論を止める事実と、別の経路の反論を、どちらも見つける', _h == {'%再々反論の要件': 'neg', '%別の反論の要件': 'neg'}, str(_h))
+
+    # 総当たり（二つまで）と一致する。矛盾する組は覆るものに数えない
+    def _brute(th, r):
+        B = {l: set() for l in r['targets']}
+        for k in (1, 2):
+            for c in itertools.combinations(r['cands'], k):
+                for sg in itertools.product((1, -1), repeat=k):
+                    add = frozenset(s * f for s, f in zip(sg, c))
+                    a = analysis.answers(analysis.variant(th, add_facts=sorted(add)), r['targets'])
+                    if a == 'inconsistent':
+                        continue
+                    for i, l in enumerate(r['targets']):
+                        if (a == 'nopref' or {v[i] for v in a} != {1}) and not any(h <= add for h in B[l]):
+                            B[l].add(add)
+        return B
+    _fx = _mk('x', '#原則 <= 甲: (\n    %要件 <= 事実A@評価A\n) >> 許される as 原則\n\n#例外 <= 甲: (\n    %例外一\n    %例外二\n) >> not 許される as 例外 !> $原則\n',
+              '[extra]\nrule "例外／%例外一" -> -"例外／%例外二"\n')
+    for _n, _th in (('c', _t), ('e', theory(os.path.join(_d, 'e.mext'))), ('p', analysis.load(_f, 'in')[1]), ('x', theory(_fx))):
+        _r = _ad.additions(_th)
+        check(f'additions: 二つまでの組は総当たりと一致する（{_n}）', {l: {frozenset(s) for s, _ in h if len(s) <= 2} for l, h in _r['per'].items()} == _brute(_th, _r))
+    _r = _ad.additions(theory(_fx))
+    check('additions: 両立しない事実の組は、覆るものに数えない', not any(h for h in _r['per'].values()), str(_r))
+    check('additions: 対象を決めれば、その結論だけを調べる',
+          list(_ad.additions(_t, [core.lit_from_text(_t, '許される')])['per']) == [core.lit_from_text(_t, '許される')])
+    try:
+        _x = _mk('en', '#rule <= the case: (\n    %the condition <= the fact@it fits\n) >> it is allowed as rule\n\n#exc <= the case: (\n    %the exception\n) >> not it is allowed as exc !> $rule\n')
+        _s = _run('sensitivity', _x, '--additions', '--lang', 'en') + _run('summary', _x, '--lang', 'en')
+        check('英語: additions の出力に日本語が混ざらない', 'turns into its negation' in _s and '**adding facts not stated so far overturns it** (1 set(s)' in _s and not re.search(r'[ぁ-んァ-ヶ一-龥]', _s), _s)
+    finally:
+        core.set_lang('ja')
+
 # --- 手引き（writing_matcha.md §2.5・§2.11）の例が、書いてあるとおりに計算される（0.11.0）
 _g = open(os.path.join(HERE, '..', 'skills/matcha-analysis/references/writing_matcha.md'), encoding='utf-8').read()
 

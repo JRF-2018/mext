@@ -806,6 +806,9 @@ def cmd_sensitivity(args):
     md = sensitivity_md(th, res, args.file, full=getattr(args, 'full', False))
     if getattr(args, 'priority', False):
         md += '\n' + '\n'.join(priority_md(th, priority_sensitivity(th)))
+    if getattr(args, 'additions', False):
+        ad = core.additions_module()
+        md += '\n' + '\n'.join(ad.additions_md(th, ad.additions(th, targets), full=getattr(args, 'full', False)))
     md = with_scenario(args, md)
     if args.output:
         open(args.output, 'w', encoding='utf-8').write(md + '\n')
@@ -1283,6 +1286,12 @@ def summary_md(th, mf, path):
             _t('| 結論 | 成否 | 対立する命題 | 決め手になる争いうる前提（単独で外すと成り立たなくなる） | 注意 |',
                '| conclusion | status | opposing proposition | decisive contestable premises (removing alone defeats it) | notes |'),
             '|---|---|---|---|---|']
+    ad = core.additions_module()
+    adds = ad.additions(th, [l for l in shown[:12] if l in sk])
+    if adds['cands'] and adds['targets']:
+        out.insert(out.index(_t('## 最終的な結論', '## Final conclusions')) - 1,
+                   _t('- 足すと覆る事実の範囲: {s}。書かれていない事実は調べていない（詳しくは mext sensitivity --additions）。',
+                      '- Scope of facts whose addition overturns a conclusion: {s}. Facts not written in the theory are not considered (see mext sensitivity --additions).', s=ad.scope_text(adds)))
     contested = {}
     for l in shown[:12]:
         st0 = status(l, sk, cr)
@@ -1345,6 +1354,9 @@ def summary_md(th, mf, path):
         elif st0 != 'holds':
             notes.append(_t('成り立たない理由（要件の不足、例外による阻却、対立する主張など）は mext explain でたどれる（下の「成り立たない理由をたどる」）',
                             'mext explain shows why it does not hold (missing requirements, defeat by an exception, an opposing claim, etc.; see “Tracing why conclusions do not hold” below)'))
+        if adds['per'].get(l):
+            notes.append(_t('**足すと覆る事実がある**（{n} 組。反対の事実が示されていないことに頼っている）', '**adding facts not stated so far overturns it** ({n} set(s); it relies on no contrary fact having been shown)',
+                            n=len(adds['per'][l])))
         notes += issues_note(th, exts, pref, l)
         out.append(f'| {esc(th.lit_text(l))} | {st} | {opp} | {esc(keys)} | {esc(_t("。", ". ").join(notes))} |')
     if len(finals) > 12:
@@ -2165,6 +2177,7 @@ def add_parsers(sub):
     p.add_argument('--target', action='append', help='対象の結論（何度でも指定できる。既定は懐疑的帰結と、一部の Extension でだけ成り立つ結論） / target conclusion (repeatable)')
     p.add_argument('--size', default='auto', help="同時に外す前提の数の上限（整数か auto） / max number of premises removed together (integer or auto)")
     p.add_argument('--facts', action='store_true', help='Matcha の事実（W）も候補にする / also use the facts in W as candidates')
+    p.add_argument('--additions', action='store_true', help='まだ言われていない事実を足すと覆る結論と、その極小の組も示す / also show which conclusions are overturned by adding facts not stated so far')
     p.add_argument('--priority', action='store_true', help='分かれている結論について、争う対に優先を一つずつ足した結果も示す / also show the effect of adding one priority to each contending pair')
     p.add_argument('--full', action='store_true', help='組を省略せずにすべて示す / list every set without abbreviation')
     p.add_argument('-o', '--output')

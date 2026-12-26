@@ -1951,6 +1951,7 @@ def scenario_theory(mf, th, name):
     t, _ = scenarios.apply(th, sc, errs)
     if errs:
         raise SystemExit('\n'.join(errs))
+    t.full_facts = scenarios.matcha_facts(th)     # シナリオで外した事実も、足すと覆る事実（additions）の候補にする
     t.scenario_sc = sc            # 理論を作り直すコマンド（connectives）が、同じシナリオをかけ直すため
     t.extra_facts = list(getattr(th, 'extra_facts', [])) + [l for l in t.W if l not in th.W]   # シナリオで足した事実も感度分析の候補にする
     return t
@@ -1963,6 +1964,15 @@ def frames_module():
     except ImportError:
         import frames             # noqa: E402
     return frames
+
+
+def additions_module():
+    """sensitivity --additions と summary のための遅延 import（additions は core・analysis・scenarios を使う）"""
+    try:
+        from . import additions
+    except ImportError:
+        import additions          # noqa: E402
+    return additions
 
 
 def cmd_explain(args):

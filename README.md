@@ -138,6 +138,7 @@ mext verify examples/tweety.mext [--skeptical]    # [claimed] に書いた Exten
 mext lean examples/tweety.mext                    # Lean 証明（lean で検査できる。Mathlib 不要）
 mext summary examples/sublease.mext               # 一画面の要約: 最終的な結論・対立する命題・決め手・争点・検証の範囲
 mext sensitivity examples/sublease.mext           # 感度分析: 結論ごとに、どの前提を外すと成り立たなくなるか
+mext sensitivity X.mext --additions               # その裏返し: まだ言われていないどの事実を足すと、結論が覆るか
 mext lint examples/sublease.mext                  # 書き起こしの粗さの検査
 mext connectives examples/sublease.mext           # 結び方の感度: AND / OR を入れ替えると何が変わるか
 mext scenarios examples/sublease_scenarios.mext   # 一つの規範に複数の事例（[scenario]）をかけ、期待の成否を表にする
