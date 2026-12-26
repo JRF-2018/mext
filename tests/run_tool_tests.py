@@ -1541,6 +1541,61 @@ with tempfile.TemporaryDirectory() as _d:
     finally:
         core.set_lang('ja')
 
+# --- 感度分析: 組で外すと新たに成り立つ結論と、優先を一つ足した結果（0.14.0。religious_studies からの報告）
+with tempfile.TemporaryDirectory() as _d:
+    def _run(*a):
+        o = io.StringIO()
+        with contextlib.redirect_stdout(o), contextlib.redirect_stderr(io.StringIO()):
+            core.main(list(a))
+        return o.getvalue()
+
+    def _objs(n, tail=''):
+        s = '#主張 <= 対象: (\n    %根拠 <= 根拠の事実@根拠になる\n) >> 結論である as 主張\n\n'
+        for i in range(1, n + 1):
+            s += f'#反論{i} <= 対象: (\n    %欠点{i} <= 欠点{i}の事実@欠点{i}になる\n) >> not 結論である as 反論{i} !> $主張\n\n'
+        f = os.path.join(_d, f'o{n}.mext')
+        open(f[:-5] + '.matcha', 'w', encoding='utf-8').write(s + tail)
+        open(f, 'w', encoding='utf-8').write(f'@mext 1\ntheory: o{n}.matcha\n')
+        return f
+    for _n in (1, 2, 3):
+        _f = _objs(_n)
+        _t0 = theory(_f)
+        _r = analysis.sensitivity(_t0)
+        _c = core.lit_from_text(_t0, '結論である')
+        _by = {c.id: c for c in _r['cands']}
+        _gs = dict(_r['appear_groups']).get(_c, [])
+        _ok = lambda g: _c in analysis.consequences(analysis.drop(_t0, [_by[x] for x in g]))[0]
+        if _n == 1:
+            check('sensitivity: 反論が一つなら単独で現れ、組は出さない', any(l == _c for _, l in _r['appear']) and not _gs, str(_gs))
+        else:
+            check(f'sensitivity: 反論が {_n} つなら、{_n} つを組で外すと新たに成り立つ結論を示す',
+                  not any(l == _c for _, l in _r['appear']) and len(_gs) == 2 ** _n and all(len(g) == _n for g in _gs), str(_gs))
+            check(f'sensitivity: その組は極小（{_n} つ）', all(_ok(g) and not any(_ok([y for y in g if y != x]) for x in g) for g in _gs))
+            check(f'sensitivity: 「外すと否定が成り立つ」にも同じ組が出る（{_n} つ）', _r['per'][-_c]['flip_groups'] == _gs and not _r['per'][-_c]['flips'])
+    _s = _run('sensitivity', _objs(2))
+    check('sensitivity の出力: 組で現れる結論を挙げ、範囲を添える', '- 組で外すと「結論である〔対象〕」が成り立つ' in _s and '（範囲: ' in _s and '左の組のどれでも' in _s, _s)
+    check('sensitivity: --priority がなければ優先の節は出ない', '優先を一つ足したとき' not in _s)
+    _p = analysis.priority_sensitivity(theory(os.path.join(EX, 'nixon.mext')))
+    check('sensitivity --priority: ニクソンは、どちらを優先しても決着し、向きで結論が逆になる',
+          len(_p['rows']) == 2 and _p['rows'][0]['holds'] == [-l for l in _p['rows'][1]['holds']] and all(not x['split'] and x['n_pref'] == 1 for x in _p['rows']), str(_p))
+    _p = analysis.priority_sensitivity(theory(os.path.join(EX, 'rival_answers.mext')))
+    check('sensitivity --priority: 択一で争う対も見つけ、争わない答え（登録型）は対にしない',
+          {(x['high'], x['low']) for x in _p['rows']} == {('連続型', '材料型'), ('材料型', '連続型')}, str(_p))
+    check('sensitivity --priority: 分かれていなければ、その旨を出す', '（preferred Extension が分かれていない）' in _run('sensitivity', _objs(2), '--priority'))
+    _q = ('#甲 <= 人: (\n    %甲の要件 <= 甲の事実@甲の評価\n) >> 良い as 甲\n\n#乙 <= 人: (\n    %乙の要件 <= 乙の事実@乙の評価\n) >> not 良い as 乙\n\n')
+    _q += _q.replace('甲', '丙').replace('乙', '丁').replace('良い', '早い')
+    _f = os.path.join(_d, 'q.mext')
+    open(os.path.join(_d, 'q.matcha'), 'w', encoding='utf-8').write(_q)
+    open(_f, 'w', encoding='utf-8').write('@mext 1\ntheory: q.matcha\n')
+    _p = analysis.priority_sensitivity(theory(_f))
+    check('sensitivity --priority: 二つの独立な対立では、足した側だけが決着し、もう一方は分かれたまま',
+          len(_p['rows']) == 4 and all(len(x['holds']) == 1 and len(x['split']) == 1 for x in _p['rows']), str(_p))
+    try:
+        _s = _run('sensitivity', os.path.join(TC, 'rival_en.mext'), '--priority', '--lang', 'en')
+        check('英語: sensitivity --priority の出力に日本語が混ざらない', '## Adding one priority' in _s and not re.search(r'[ぁ-んァ-ヶ一-龥]', _s), _s)
+    finally:
+        core.set_lang('ja')
+
 # --- 手引き（writing_matcha.md §2.5・§2.11）の例が、書いてあるとおりに計算される（0.11.0）
 _g = open(os.path.join(HERE, '..', 'skills/matcha-analysis/references/writing_matcha.md'), encoding='utf-8').read()
 

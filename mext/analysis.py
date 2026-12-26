@@ -394,6 +394,87 @@ def sensitivity(th, targets=None, size='auto', facts=False):
                 if l in sk and l not in sk0:
                     appear.append((c.id, l))
     out['appear'] = appear
+
+    # 組で外して初めて成り立つ結論（0.14.0）。調べた組（依存が見つからない結論のために広げた組も含む）から極小の組を取り出す
+    def new_sets(l):
+        found = []
+        for ids in sorted(results, key=lambda x: (len(x), sorted(int(y[1:]) for y in x))):
+            if l not in results[ids][0] or any(T <= ids for T in found):
+                continue
+            if ids not in grid:          # 部分の組を調べ終えていないので、外さなくてよいものを戻して極小にする
+                for x in idsort(ids):
+                    if len(ids) > 1 and l in run([by_id[y] for y in ids - {x}])[0]:
+                        ids = ids - {x}
+            found.append(ids)
+        found = {S for S in found if not any(T < S for T in found)}
+        return sorted((idsort(S) for S in found if len(S) > 1), key=lambda g: (len(g), [int(x[1:]) for x in g]))
+    out['appear_groups'] = [(l, gs) for a in concl_atoms for l in (a, -a) if l not in sk0 for gs in [new_sets(l)] if gs]
+    for l, p in out['per'].items():
+        if p:
+            p['flip_groups'] = new_sets(-l)
+    return out
+
+
+def priority_sensitivity(th):
+    """優先順位の感度（0.14.0）: preferred Extension が分かれている理論で、争うデフォルトの対に優先を一つずつ足して解き直す。
+    争う対は、別々の preferred Extension で働き、相手の側でも前提は満たされていて、一方の結論が他方の正当化を破るもの"""
+    exts, pref, _ = core.solve(th)
+    PE = [E for _, E in preferred_indexed(exts, pref)]
+    sk0, cr0 = core.summarize(th, exts, pref)
+    sk0, cr0 = sk0 or set(), cr0 or set()
+    split = [a.id for a in th.atoms.values() if a.kind == 'concl' and (a.id in cr0 or -a.id in cr0) and not {a.id, -a.id} & sk0]
+    gd = [set(core.generating(th, E)) for E in PE]
+    pairs = {}
+    for i, j in itertools.combinations(range(len(PE)), 2):
+        shared = PE[i] & PE[j]
+
+        def only(x, y):
+            return [d for d in th.defaults.values() if d.name in gd[x] - gd[y] and d.kind != 'answer' and all(p in PE[y] for p in d.pre)]
+
+        def breaks(a, b):
+            S_ = core.fast_closure(variant(th, add_facts=[*shared, *a.concl]), [])
+            return any(-k in S_ for k in b.just)
+        for a in only(i, j):
+            for b in only(j, i):
+                if (a.name, b.name) not in pairs and (b.name, a.name) not in pairs and not {(a.name, b.name), (b.name, a.name)} & set(th.priority) \
+                        and (breaks(a, b) or breaks(b, a)):
+                    pairs[(a.name, b.name)] = True
+    rows = []
+    for a, b in pairs:
+        for hi, lo in ((a, b), (b, a)):
+            sk, cr, _, np = consequences(variant(th, add_priority=[(hi, lo)]))
+            rows.append({'high': hi, 'low': lo, 'n_pref': np,
+                         'holds': [l for x in split for l in (x, -x) if l in sk],
+                         'split': [x for x in split if not {x, -x} & sk and {x, -x} & cr],
+                         'none': [x for x in split if not {x, -x} & cr],
+                         'lost': [l for l in sorted(sk0, key=abs) if th.by_id[abs(l)].kind == 'concl' and l not in sk]})
+    return {'n_pref': len(PE), 'split': split, 'rows': rows}
+
+
+def priority_md(th, res):
+    out = ['', _t('## 優先を一つ足したとき（--priority）', '## Adding one priority (--priority)'), '',
+           _t('preferred Extension を分けている、争うデフォルトの対ごとに、どちらかを優先するとして解き直した結果。一度に足す優先は一つで、組み合わせは調べない。'
+              'どちらを優先すべきかは示さない（原文が優先を言っていれば `:: 優先` で書く）。',
+              'For each pair of contending defaults that splits the preferred Extensions, the theory is solved again with one of them given priority. '
+              'One priority is added at a time; combinations are not tried. This does not show which should prevail (if the source says so, write :: priority).'), '']
+    if not res['rows']:
+        return out + [_t('（preferred Extension が分かれていない）', '(the preferred Extensions do not split)') if res['n_pref'] < 2 else
+                      _t('（争うデフォルトの対が見つからない）', '(no pair of contending defaults was found)')]
+    out += [_t('| 足す優先 | preferred の数 | 決着する結論 | なお分かれる結論 | 成り立たなくなる結論（否定も成り立たない） |',
+               '| priority added | preferred | conclusions settled | still split | no longer holds (nor its negation) |'), '|---|---|---|---|---|']
+
+    def js(ls):
+        return esc(join(q(th.lit_text(l)) for l in ls)) or '—'
+    for x in res['rows']:
+        pr = f'{esc(x["high"])} > {esc(x["low"])}'
+        if not x['n_pref']:
+            out.append(f'| {pr} | 0 | ' + _t('（preferred Extension がなくなる。ほかの優先と循環する）', '(no preferred Extension is left: the priority conflicts with others)') + ' | — | — |')
+            continue
+        out.append(f'| {pr} | {x["n_pref"]} | {js(x["holds"])} | {js(x["split"])} | {js(x["none"])} |')
+    lost = [x for x in res['rows'] if x['n_pref'] and x['lost']]
+    for x in lost:
+        out.append(_t('\n（{p} を足すと、もとは成り立っていた {c} が成り立たなくなる）', '\n(adding {p} defeats {c}, which held before)',
+                      p=f'{x["high"]} > {x["low"]}', c=join(q(th.lit_text(l)) for l in x['lost'])))
     return out
 
 
@@ -594,6 +675,17 @@ def sensitivity_md(th, res, path, full=False):
 
     def ids(xs, partial=()):
         return ', '.join(x + (PARTIAL_MARK[0] if x in partial else '') for x in xs) if xs else '—'
+
+    def sets(gs):
+        lim = len(gs) if full else 8
+        return '; '.join('{' + ', '.join(g) + '}' for g in gs[:lim]) \
+            + (_t('; ほか {n} 組（--full ですべて）', '; {n} more sets (all with --full)', n=len(gs) - lim) if len(gs) > lim else '')
+
+    def flips(p):
+        gs = p.get('flip_groups', [])
+        if gs and gs == sorted(p['groups'], key=lambda g: (len(g), [int(x[1:]) for x in g])):
+            return '; '.join(([ids(p['flips'])] if p['flips'] else []) + [_t('左の組のどれでも', 'any of the sets to the left')])
+        return '; '.join(x for x in (ids(p['flips']) if p['flips'] else '', sets(gs)) if x) or '—'
     for l in res['targets']:
         p = res['per'][l]
         if p is None:
@@ -603,7 +695,7 @@ def sensitivity_md(th, res, path, full=False):
         pn = path_note(p, res)
         if pn and is_product(p):
             groups += _t('。', '. ') + pn
-        out.append(f'| {esc(th.lit_text(l))} | {STATUS_JA[res["base"][l]]} | {ids(p["singles"], p.get("partial", ()))} | {groups} | {ids(p["flips"])} | {ids(p["support"])} | {p["explored"]} |')
+        out.append(f'| {esc(th.lit_text(l))} | {STATUS_JA[res["base"][l]]} | {ids(p["singles"], p.get("partial", ()))} | {groups} | {flips(p)} | {ids(p["support"])} | {p["explored"]} |')
     # 疑わしい評価への依存: 単独で必要なものと、組の一員にすぎないものを分ける
     dep1, depg = {}, {}
     for l in res['targets']:
@@ -659,7 +751,7 @@ def sensitivity_md(th, res, path, full=False):
                        '**Texts in [ai] supplied that match no candidate** (use the text of an evaluation, claim, fact or requirement): ')
                 + supplied_unresolved_text(th)]
     out += ['', _t('## 外すと新たに成り立つ結論（非単調性）', '## Conclusions that appear when a premise is removed (non-monotonicity)'), '']
-    if not res['appear']:
+    if not res['appear'] and not res.get('appear_groups'):
         out.append(_t('（なし）', '(none)'))
     for cid, l in res['appear']:
         if cands[cid].kind == 'supplied-req':
@@ -669,6 +761,11 @@ def sensitivity_md(th, res, path, full=False):
             continue
         out.append(_t('- {i} を外すと{c}が成り立つ（{x} が、それを打ち消していた）', '- removing {i} makes {c} hold ({x} was blocking it)',
                       i=cid, c=Q(th.lit_text(l)), x=cands[cid].text))
+    for l, gs in res.get('appear_groups', []):
+        out.append(_t('- 組で外すと{c}が成り立つ（極小の組。どれか一つを外すだけでは足りない）: {s}',
+                      '- removing a set makes {c} hold (minimal sets; removing only one member is not enough): {s}', c=Q(th.lit_text(l)), s=sets(gs)))
+    out.append(_t('\n（範囲: 上の「候補 …」の行に書いた大きさの組と、依存が見つからない結論のために広げた組。より大きな組で新たに成り立つ結論は、ここには出ない）',
+                  '\n(Scope: sets of the sizes stated under “Base theory” above, plus the sets tried for conclusions with no dependency found. Conclusions appearing only with larger sets are not listed)'))
     shared = [f'- {c.id}' + (' ' if _en() else '') + f'{Q(c.text)}'
               + _t('（あてはめ {n} か所: {s}）: あてはめを一か所ずつ外しても {k} は残るが、判断ごと外すと成り立たなくなる。この判断が複数の経路に共通する弱点である',
                    ' ({n} applications: {s}): removing the applications one at a time leaves {k} standing, but removing the whole judgment defeats it. '
@@ -706,7 +803,10 @@ def cmd_sensitivity(args):
         if errs:
             raise SystemExit(_t('対象を解決できません: ', 'cannot resolve the targets: ') + '; '.join(errs))
     res = sensitivity(th, targets, args.size, args.facts)
-    md = with_scenario(args, sensitivity_md(th, res, args.file, full=getattr(args, 'full', False)))
+    md = sensitivity_md(th, res, args.file, full=getattr(args, 'full', False))
+    if getattr(args, 'priority', False):
+        md += '\n' + '\n'.join(priority_md(th, priority_sensitivity(th)))
+    md = with_scenario(args, md)
     if args.output:
         open(args.output, 'w', encoding='utf-8').write(md + '\n')
         print(_t('{o} を書き出しました', 'wrote {o}', o=args.output))
@@ -2065,6 +2165,7 @@ def add_parsers(sub):
     p.add_argument('--target', action='append', help='対象の結論（何度でも指定できる。既定は懐疑的帰結と、一部の Extension でだけ成り立つ結論） / target conclusion (repeatable)')
     p.add_argument('--size', default='auto', help="同時に外す前提の数の上限（整数か auto） / max number of premises removed together (integer or auto)")
     p.add_argument('--facts', action='store_true', help='Matcha の事実（W）も候補にする / also use the facts in W as candidates')
+    p.add_argument('--priority', action='store_true', help='分かれている結論について、争う対に優先を一つずつ足した結果も示す / also show the effect of adding one priority to each contending pair')
     p.add_argument('--full', action='store_true', help='組を省略せずにすべて示す / list every set without abbreviation')
     p.add_argument('-o', '--output')
     p = sub.add_parser('summary', help='一画面の要約 / one-screen summary of final conclusions, decisive premises and the scope of verification')
