@@ -36,12 +36,14 @@ def warn_mismatch(mf):
                  m=mf.path, r=rel, f=f), file=sys.stderr)
 
 
-def load(path, scenario=None):
+def load(path, scenario=None, frame=None):
     mf = core.MextFile(path).load()
     warn_mismatch(mf)
     th, diags = core.build(mf)
     if scenario:
         th = core.scenario_theory(mf, th, scenario)
+    if frame:
+        th = core.frames_module().frame_theory(th, frame)
     return mf, th, diags
 
 
@@ -252,6 +254,8 @@ def supplied_hint(th, t, where='supplied'):
     l = core.lit_from_text(th, t)
     if l is None:
         return _t('理論にない文言', 'text not in the theory')
+    if abs(l) in getattr(th, 'frame_out', {}):
+        return _t('このフレームでは採らない答えの主張（--frame を外せば、また効く）', 'a claim whose answer is not adopted in this frame (it counts again without --frame)')
     k = th.by_id[abs(l)].kind
     if k in ('concl', 'claim'):
         if sup:
@@ -777,6 +781,8 @@ def connective_sensitivity(th, mf):
             th2 = core.build_from_docs(mf2, th.ai, th.files, th.docs)
             if getattr(th, 'scenario_sc', None):        # --scenario: 作り直した理論にも同じシナリオをかける
                 th2 = core.scenario_theory(mf2, th2, th.scenario_sc['name'])
+            if getattr(th, 'frame_ids', None):          # --frame も同じ
+                th2 = core.frames_module().frame_theory(th2, th.frame_ids)
             new, _, _ = concl_status(th2)
             dep2 = {t: v for t, v in dependency(th2).items() if t in finals}
         finally:
@@ -972,7 +978,10 @@ def review_note(th, c):
 
 def answer_state(th, x, E):
     """論点の答えが、Extension E で採られたか: 論点を要件に持つ主張が成り立つかで決める。
-    adopted 採られた / defeated 中身も要件もそろうのに退けられた / unmet ほかの要件が足りない / fails 答えの中身が成り立たない"""
+    adopted 採られた / defeated 中身も要件もそろうのに退けられた / unmet ほかの要件が足りない / fails 答えの中身が成り立たない
+    / outside フレーム（--frame）で採らないとした答え"""
+    if x['owner'] in getattr(th, 'frame_out', {}):
+        return 'outside'
     if x['q'] not in E:
         return 'fails'
     if x['owner'] is None or x['owner'] in E:
@@ -982,7 +991,8 @@ def answer_state(th, x, E):
 
 
 ANSWER_JA = _L({'adopted': ('採られた', 'adopted'), 'defeated': ('退けられた', 'defeated'),
-                'unmet': ('ほかの要件が足りない', 'another requirement is missing'), 'fails': ('答えの中身が成り立たない', 'the answer itself fails')})
+                'unmet': ('ほかの要件が足りない', 'another requirement is missing'), 'fails': ('答えの中身が成り立たない', 'the answer itself fails'),
+                'outside': ('採らない（フレームの外）', 'not adopted (outside the frame)')})
 
 
 def owner_name(th, l):
@@ -1014,13 +1024,13 @@ def same_question_lines(th, exts, pref):
                       '“defeated” means that its requirements are met but an opposing claim keeps it from holding.')]
         states = {i: [answer_state(th, x, E) for x in xs] for i, E in PE}
         wide = len(PE) <= 6
-        kinds = [k for k in ('adopted', 'defeated', 'unmet', 'fails') if k in ('adopted', 'defeated') or any(k in v for v in states.values())]
+        kinds = [k for k in ('adopted', 'defeated', 'unmet', 'fails', 'outside') if k in ('adopted', 'defeated') or any(k in v for v in states.values())]
         cols = [f'E{i}' for i, _ in PE] if wide else [ANSWER_JA[k] for k in kinds]
         out += ['', f'### {bare}', '',
                 '| ' + ' | '.join([_t('答え（主張）', 'answer (claim)'), _t('規範（=>）', 'norm (=>)'), _t('主張の結論', 'conclusion of the claim')] + cols) + ' |',
                 '|' + '---|' * (3 + len(cols))]
         for n, x in enumerate(xs):
-            d = next((d for d in th.defaults.values() if d.kind in ('claim', 'failure') and x['owner'] in map(abs, d.just) and len(d.concl) > (d.kind == 'claim')), None)
+            d = next((d for d in [*th.defaults.values(), *getattr(th, 'frame_dropped', {}).values()] if d.kind in ('claim', 'failure') and x['owner'] in map(abs, d.just) and len(d.concl) > (d.kind == 'claim')), None)
             c = th.lit_text(d.concl[1] if d.kind == 'claim' else d.concl[0]) if d is not None else '—'
             cells = [ANSWER_JA[states[i][n]] for i, _ in PE] if wide else \
                 [', '.join(f'E{i}' for i, _ in PE if states[i][n] == k) or '—' for k in kinds]
@@ -1036,6 +1046,13 @@ def same_question_lines(th, exts, pref):
         else:
             out.append(_t('択一の宣言はない（答えどうしが両立すれば、一緒に採られる）', 'No exclusiveness is declared (compatible answers can be adopted together)'))
     return out
+
+
+def scenario_opt(nm):
+    """このシナリオを指すコマンドの引数"""
+    if not nm:
+        return ''
+    return ' --scenario ' + (shlex.quote(nm) if re.search(r'["$`\\!\s]', nm) else nm)
 
 
 def issues_behind(th, exts, pref, l):
@@ -1113,6 +1130,9 @@ def issue_answer_lines(th, exts, pref):
         lost = [f'E{i}' for i, E in preferred_indexed(exts, pref) if answer_state(th, x, E) == 'defeated']
         rej = (_t('。ただし、この答えを使う主張{k}は {e} で退けられる', '. However, the claim using this answer, {k}, is defeated in {e}',
                   k=q(owner_name(th, x['owner'])), e=', '.join(lost)) if lost else '')
+        if x['owner'] in getattr(th, 'frame_out', {}):
+            rej = _t('。ただし、この答えを使う主張{k}は、このフレームでは採らない', '. However, the claim using this answer, {k}, is not adopted in this frame',
+                     k=q(owner_name(th, x['owner'])))
         out.append(f'- {q(x["key"])} 〔{st}〕 {ev}: ' + _t('論点の中身は{h}', 'the issue itself {h}', h=hold) + rej + miss
                    + (_t('。AI の理由: {w}', '. AI’s reason: {w}', w=x['note']) if x['note'] else '')
                    + _t('（{l}）', ' ({l})', l=where(th, x['line'], x['file'])))
@@ -1290,10 +1310,9 @@ def summary_md(th, mf, path):
     # 導出のたどり方（最終的な結論ごとに、それを含む preferred Extension で explain する）
     cmds, ncmds = [], []
     scn = getattr(th, 'scenario_sc', None)
-    opt = ''
-    if scn:
-        nm = scn['name']
-        opt = ' --scenario ' + (shlex.quote(nm) if re.search(r'["$`\\!\s]', nm) else nm)
+    opt = scenario_opt(scn['name'] if scn else None)
+    if getattr(th, 'frame_names', None):
+        opt += core.frames_module().frame_opt(th)
     prefs = [i for i, (E, p) in enumerate(zip(exts, pref), 1) if p and E != INCONSISTENT]
     for l in shown[:6]:
         idx = [i for i in prefs if l in exts[i - 1]]
@@ -1328,8 +1347,12 @@ def summary_md(th, mf, path):
 
 
 def cmd_summary(args):
-    mf, th, _ = load(args.file, getattr(args, 'scenario', None))
-    md = with_scenario(args, summary_md(th, mf, args.file))
+    mf, th, _ = load(args.file, getattr(args, 'scenario', None), getattr(args, 'frame', None))
+    md = summary_md(th, mf, args.file)
+    if getattr(th, 'frame_names', None):
+        head, _, rest = md.partition('\n')
+        md = head + '\n\n' + core.frames_module().frame_note(th) + '\n' + rest
+    md = with_scenario(args, md)
     if args.output:
         open(args.output, 'w', encoding='utf-8').write(md + '\n')
         print(_t('{o} を書き出しました', 'wrote {o}', o=args.output))
@@ -2046,6 +2069,7 @@ def add_parsers(sub):
     p.add_argument('-o', '--output')
     p = sub.add_parser('summary', help='一画面の要約 / one-screen summary of final conclusions, decisive premises and the scope of verification')
     p.add_argument('file')
+    p.add_argument('--frame', action='append', help='同じ問いへの答えの一つに立って調べる（mext frames の番号かラベル。何度でも） / analyze under one answer to a shared question (label or number from mext frames; repeatable)')
     p.add_argument('--scenario', help='[scenario 名前] の事実の組をかけた理論について調べる / analyze the theory under a scenario')
     p.add_argument('-o', '--output')
     p = sub.add_parser('connectives', help='結び方の感度 / sensitivity to AND / OR connectives')

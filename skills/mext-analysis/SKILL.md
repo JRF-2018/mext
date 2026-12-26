@@ -43,6 +43,7 @@ description: 「mext分析」。任意の文書（法律の文書に限らない
    python3 -m mext sensitivity X.mext -o X.sensitivity.md
    python3 -m mext connectives X.mext -o X.connectives.md
    python3 -m mext points X.mext -o X.points.md       # 要点の候補（規範だけの書き起こしなら、主なシナリオごとに --scenario も）
+   python3 -m mext frames X.mext                    # 同じ文言の ? に二つ以上の主張が答えているときだけ。見方（答え）ごとの結論
    python3 -m mext verify X.mext && python3 -m mext verify --skeptical X.mext
    python3 -m mext lean X.mext        # 任意。lean があれば lean X.lean で検査する。しない場合（lean がない、時間がかかりすぎる）は、そのことと理由をレポートに書く
    ```

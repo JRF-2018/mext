@@ -21,6 +21,7 @@ Reiter (1980) の Extension を、Gelfond & Lifschitz (1991) の拡張論理プ�
   mext verify  FILE.mext                       # [claimed] に書かれた Extension を検証
   mext report  FILE.mext                       # Markdown の表（レポート用）
   mext explain FILE.mext E1 "文言"               # Extension E1 での導出の根拠をたどる
+  mext frames FILE.mext                         # 同じ問いへの答えごとに解き直した一覧（個別には explain・summary の --frame）
   mext lean    FILE.mext [-o FILE.lean]        # Extension であることの Lean 証明を出力
 """
 import sys
@@ -1164,7 +1165,8 @@ def final_conclusions(th):
 def opposed(th, l):
     """理論の中に l と対立する命題（¬l を結論とするデフォルトか規則）があるか。l を導く主張が択一に並んでいれば、
     ¬l がなくても対立がある（ほかの答えが採られると l は導かれない）"""
-    rivals = {m for x in th.exclusives if any(x['atom'] in d.concl for d in th.defaults.values()) for m in x['members']}
+    live = {d.concl[0] for d in th.defaults.values() if d.kind == 'claim'}     # --frame で外した答えは、対立に数えない
+    rivals = {m for x in th.exclusives if any(x['atom'] in d.concl for d in th.defaults.values()) and len(live & set(x['members'])) > 1 for m in x['members']}
     return any(-l in d.concl for d in th.defaults.values()) or any(r.head == -l for r in th.rules) \
         or any(l in d.concl[1:] and d.concl[0] in rivals for d in th.defaults.values() if d.kind == 'claim')
 
@@ -1954,11 +1956,22 @@ def scenario_theory(mf, th, name):
     return t
 
 
+def frames_module():
+    """--frame を使うコマンドのための遅延 import（frames は core と analysis を使う）"""
+    try:
+        from . import frames
+    except ImportError:
+        import frames             # noqa: E402
+    return frames
+
+
 def cmd_explain(args):
     mf = MextFile(args.file).load()
     th, _ = build(mf)
     if getattr(args, 'scenario', None):
         th = scenario_theory(mf, th, args.scenario)
+    if getattr(args, 'frame', None):
+        th = frames_module().frame_theory(th, args.frame)
     exts, pref, _ = solve(th)
     idx = int(args.ext.lstrip('E')) - 1
     if not 0 <= idx < len(exts):
@@ -1971,6 +1984,8 @@ def cmd_explain(args):
         print('\n'.join(errs))
         return 1
     text = '\n'.join(explain_lines(th, l, E, depth_limit=args.depth))
+    if getattr(th, 'frame_names', None):
+        text = frames_module().frame_note(th) + '\n' + text
     if getattr(args, 'output', None):
         with open(args.output, 'w', encoding='utf-8') as f:
             f.write(text + '\n')
@@ -2047,6 +2062,12 @@ def explain_lines(th, l, E, depth=0, seen=None, depth_limit=None, _pos_limit=Non
         return out
     # --- 含まれない理由
     out.append(head + _t(' はこの Extension に含まれない', ' is not in this Extension'))
+    fo = getattr(th, 'frame_out', {})
+    if l in fo:         # 反論に負けたのでも、要件が足りないのでもなく、フレームが採らない答え
+        out.append(pad + _t('  理由: 「{b}」への答えとして、このフレーム（{f}）では採らない（--frame による。否定されたのではない）',
+                            '  reason: as an answer to “{b}”, it is not adopted in this frame ({f}) (because of --frame; it is not refuted)',
+                            b=fo[l], f=', '.join(th.frame_names)))
+        return out
     if -l in E:
         out.append(pad + _t('  理由: 否定 {a} 「{b}」 が成り立つ', '  reason: its negation {a} “{b}” holds', a=th.lit_str(-l), b=th.lit_text(-l)))
         out += explain_lines(th, -l, E, depth + 2, seen, depth_limit, _pos_limit)
@@ -2059,6 +2080,14 @@ def explain_lines(th, l, E, depth=0, seen=None, depth_limit=None, _pos_limit=Non
             out.append(pad + _t('  規則 r{i}（{n}）は前提 {m} を欠く', '  rule r{i} ({n}) lacks the premise(s) {m}', i=i + 1, n=r.note, m=", ".join(th.lit_str(b) for b in miss)))
             for b in miss:
                 out += explain_lines(th, b, E, depth + 2, seen, depth_limit, _pos_limit)
+    for d in getattr(th, 'frame_dropped', {}).values():
+        if l in d.concl:
+            cands += 1
+            k = next(abs(j) for j in d.just if abs(j) in fo)
+            out.append(pad + _t('  デフォルト {d}（{n}）は、このフレーム（{f}）では採らない主張のものなので働かせない',
+                                '  default {d} ({n}) belongs to a claim not adopted in this frame ({f}), so it is not applied',
+                                d=d.name, n=d.note, f=', '.join(th.frame_names)))
+            out += explain_lines(th, k, E, depth + 2, seen, depth_limit, _pos_limit)
     for d in th.defaults.values():
         if l in d.concl:
             cands += 1
@@ -2401,6 +2430,7 @@ def main(argv=None):
     p.add_argument('literal')
     p.add_argument('--depth', type=int, default=None, help='たどる深さの上限（既定: 導出は 8 段、成り立たない理由は理由の行まで） / depth limit (default: 8 levels for derivations; reasons for non-membership are followed to the end)')
     p.add_argument('--scenario', help='[scenario 名前] の事実の組をかけて説明する / explain under a scenario')
+    p.add_argument('--frame', action='append', help='同じ問いへの答えの一つに立って説明する（mext frames の番号かラベル。何度でも。E の番号はそのフレームの中の番号） / explain under one answer to a shared question (label or number from mext frames; repeatable)')
     p.add_argument('-o', '--output')
     p = sub.add_parser('lean')
     p.add_argument('file')
@@ -2411,16 +2441,18 @@ def main(argv=None):
     p.add_argument('--namespace')
     p.add_argument('--scenario', help='[scenario 名前] の事実の組をかけた理論の証明を出す / prove the Extensions under a scenario')
     try:
-        from . import analysis, compare, scenarios, points
+        from . import analysis, compare, scenarios, points, frames
     except ImportError:          # パッケージとしてではなく直接実行された場合
         import analysis          # noqa: E402
         import compare           # noqa: E402
         import scenarios         # noqa: E402
         import points            # noqa: E402
+        import frames            # noqa: E402
     more = analysis.add_parsers(sub)
     more.update(compare.add_parsers(sub))
     more.update(scenarios.add_parsers(sub))
     more.update(points.add_parsers(sub))
+    more.update(frames.add_parsers(sub))
     for sp in sub.choices.values():
         sp.add_argument('--lang', choices=['ja', 'en'], help='出力の言語（既定は環境変数 MEXT_LANG、なければ ja） / output language')
     args = ap.parse_args(argv)

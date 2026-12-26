@@ -35,6 +35,7 @@ description: Matcha / Matcha-D（法的推論の形式言語 Matcha に例外記
    python3 -m mext summary X.mext -o X.summary.md
    python3 -m mext sensitivity X.mext -o X.sensitivity.md
    python3 -m mext connectives X.mext -o X.connectives.md
+   python3 -m mext frames X.mext                    # 同じ文言の ? に二つ以上の主張が答えているときだけ。見方（答え）ごとの結論
    python3 -m mext verify X.mext && python3 -m mext verify --skeptical X.mext
    python3 -m mext explain X.mext E1 "主要な結論"    # 否定は ¬ を前に付ける
    python3 -m mext lean X.mext                      # lean があれば lean X.lean で確かめる。しなければ、そのことと理由をレポートに書く

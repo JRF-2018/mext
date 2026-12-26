@@ -1457,6 +1457,90 @@ with tempfile.TemporaryDirectory() as _d:
     finally:
         core.set_lang('ja')
 
+# --- フレーム: mext frames と explain・summary の --frame（0.13.0）
+with tempfile.TemporaryDirectory() as _d:
+    def _run(*a):
+        o = io.StringIO()
+        with contextlib.redirect_stdout(o), contextlib.redirect_stderr(io.StringIO()):
+            try:
+                rc = core.main(list(a))
+            except SystemExit as e:
+                rc = e.code
+        return rc, o.getvalue()
+
+    def _mk(name, src, ai='', tail=''):
+        open(os.path.join(_d, name + '.matcha'), 'w', encoding='utf-8').write(src)
+        f = os.path.join(_d, name + '.mext')
+        open(f, 'w', encoding='utf-8').write(f'@mext 1\ntheory: {name}.matcha\n\n[ai]\n{ai}\n{tail}')
+        return f
+
+    def _ans(label, q_, norm, concl, tail=''):
+        return f'#{label}の答え <= 甲: (\n    ? {q_}\n      ~> {label}の理由\n      => %{norm}\n        <= {label}の事実@{label}の評価\n) >> {concl} as {label}{tail}\n\n'
+    # 二つの問い。問い一は A | B（B が A に優先）、問い二は C | D。まとめ は A と C、または B と D で成り立つ。総合は A と B の両方が要る
+    _src = (_ans('A', '問い一', '規範A', '結論A') + _ans('B', '問い一', '規範B', '結論B')
+            + _ans('C', '問い二', '規範C', '結論C') + _ans('D', '問い二', '規範D', '結論D')
+            + '#まとめ <= 甲: (\n    %組 <= (($A & $C) | ($B & $D))@組の評価\n) >> まとめの結論 as まとめ\n\n'
+            + '#総合 <= 甲: (\n    $A\n    $B\n) >> 総合の結論 as 総合\n\n')
+    _f = _mk('two', _src)
+    check('frames の試験の理論に構文の指摘がない', not core.mc.check_text(_src)[1], str(core.mc.check_text(_src)[1]))
+    _rc, _s = _run('frames', _f)
+    check('frames: 問いごとに一つずつ固定した結論を並べる', _rc == 0 and '## ? 問い一' in _s and '## ? 問い二' in _s
+          and '| まとめの結論〔甲〕 | 成り立つ | 成り立つ | 成り立つ | どのフレームでも成り立つ |' in _s, _s)
+    check('frames: 一つの答えだけでは成り立たない結論を示す', '| 総合の結論〔甲〕 | 成り立つ | 成り立たない | 成り立たない | **一つの答えだけでは成り立たない**' in _s, _s)
+    _rc, _s = _run('frames', _f, '--frame', 'A')
+    check('frames --frame: 先に固定した問いを除いて、残りの問いのフレームを並べる', '## ? 問い一' not in _s and '先に固定したフレーム: 「A」' in _s
+          and '| まとめの結論〔甲〕 | 成り立つ | 成り立つ | 成り立たない | F3 でだけ成り立つ |' in _s and '--frame A --frame C' in _s, _s)
+    _rc, _s = _run('explain', _f, 'E1', 'まとめの結論', '--frame', 'A', '--frame', 'F4')
+    check('explain --frame: 番号とラベルを重ねられ、採らない答えを理由として示す（否定とは言わない）',
+          _rc == 0 and 'フレーム: 「A」、「D」' in _s and '「? 問い一」への答えとして、このフレーム（A, D）では採らない' in _s and '理由: 否定' not in _s, _s)
+    _s = _run('explain', _f, 'E1', '結論B', '--frame', 'A')[1]
+    check('explain --frame: 採らない主張の結論も、規則がないのではなくフレームのためと示す', 'このフレーム（A）では採らない主張のもの' in _s and '規則・デフォルトがない' not in _s, _s)
+    check('explain: --frame がなければ、フレームの行は出ない', 'フレーム' not in _run('explain', _f, 'E1', '結論B')[1])
+    check('--frame: 同じ問いへの二つの答えは一緒に選べない', '一緒には選べません' in str(_run('explain', _f, 'E1', '結論B', '--frame', 'A', '--frame', 'B')[0]))
+    check('--frame: ないフレームは、あるものを挙げて止まる', 'F1 A, F2 B, F3 C, F4 D' in str(_run('summary', _f, '--frame', 'E')[0]))
+    _s = _run('summary', _f, '--frame', 'B')[1]
+    check('summary --frame: 見出しの次にフレームを書き、採らない答えを退けられたと分け、導出のコマンドに --frame を付ける',
+          _s.split('\n')[2].startswith('（フレーム: 「B」') and '採らない（フレームの外）' in _s and '退けられた |' not in _s and 'two.mext --frame B E1' in _s, _s)
+    _th0 = theory(_f)
+    _n0 = (len(_th0.defaults), core.solve(_th0)[0])
+    _run('frames', _f)
+    core.frames_module().frame_theory(_th0, ['A'])
+    check('frame_theory: もとの理論を変えない', (len(_th0.defaults), core.solve(_th0)[0]) == _n0 and not hasattr(_th0, 'frame_out'))
+
+    # 不成立の主張からの結論は、フレームで採らないときに働き出さない
+    _f = _mk('fail', _ans('A', '問い一', '規範A', '結論A')
+             + '!#Bの答え <= 甲: (\n    ? 問い一\n      ~> Bの理由\n      => !%規範B\n        <= Bの事実@Bの評価\n) >> Bが不成立なので出る結論 as B\n')
+    _t = theory(_f)
+    _l = core.lit_from_text(_t, 'Bが不成立なので出る結論')
+    _ft = core.frames_module().frame_theory(_t, ['A'])
+    check('フレームで採らない主張は、不成立とは読まない', _l in analysis.consequences(_t)[0] and _l not in analysis.consequences(_ft)[1])
+
+    # 番号と同じ綴りのラベルは、ラベルを先に見る
+    _f = _mk('lab', _ans('F2', '問い一', '規範A', '結論A') + _ans('F1', '問い一', '規範B', '結論B'))
+    check('--frame: ラベルを番号より先に見る', core.frames_module().frame_theory(theory(_f), ['F1']).frame_names == ['F1'])
+
+    # 優先で負けた答えに立つ。シナリオとも一緒に使える。補った前提の記録は、フレームの外でも「当たらない」と言わない
+    _src = _ans('A', '問い一', '規範A', '結論') + _ans('B', '問い一', '規範B', 'not 結論', ' !> $A')
+    _f = _mk('win', _src, 'supplied "結論B"\n' if False else 'supplied "Bの理由"\nsupplied "B"\n', '[scenario no-a]\ndrop "Aの事実"\n')
+    _rc, _s = _run('frames', _f)
+    check('frames: 優先で負けた答えも、そのフレームでは成り立つ', '| ¬結論〔甲〕 | 成り立つ | 否定が成り立つ | 成り立つ |' in _s or '| ¬結論〔甲〕 | 成り立つ | 成り立たない | 成り立つ |' in _s, _s)
+    check('--frame と --scenario を一緒に使える', '含まれない' not in _run('explain', _f, 'E1', '結論', '--frame', 'A')[1]
+          and '含まれない' in _run('explain', _f, 'E1', '結論', '--frame', 'A', '--scenario', 'no-a')[1]
+          and '--scenario no-a --frame A' in _run('summary', _f, '--frame', 'A', '--scenario', 'no-a')[1])
+    _s = _run('summary', _f, '--frame', 'A')[1]
+    check('summary --frame: 採らない答えに付けた supplied は、フレームの外にあると添える', 'このフレームでは採らない答えの主張' in _s and '当たらなかった文言' not in _run('summary', _f)[1], _s)
+    _rc, _s = _run('frames', os.path.join(EX, 'nixon.mext'))
+    check('frames: 同じ文言の論点がなければ、その旨を出して終了コード 1', _rc == 1 and 'フレームに立てられる問いがありません' in _s)
+    _s = _run('summary', os.path.join(EX, 'rival_answers.mext'), '--frame', '連続型')[1]
+    check('summary --frame: 相手のいなくなった択一は、対立に数えない', '| もとの船は、修理を続けた船である〔もとの船〕 | 成り立つ（懐疑的） | **なし** |' in _s, _s)
+    try:
+        _s = _run('frames', os.path.join(TC, 'rival_en.mext'), '--lang', 'en')[1]
+        check('英語: frames の出力に日本語が混ざらない', '# Frames:' in _s and not re.search(r'[ぁ-んァ-ヶ一-龥]', _s), _s)
+        _s = _run('explain', os.path.join(TC, 'rival_en.mext'), 'E1', 'material', '--frame', 'continuity', '--lang', 'en')[1]
+        check('英語: explain --frame', 'not adopted in this frame (continuity)' in _s and not re.search(r'[ぁ-んァ-ヶ一-龥]', _s), _s)
+    finally:
+        core.set_lang('ja')
+
 # --- 手引き（writing_matcha.md §2.5・§2.11）の例が、書いてあるとおりに計算される（0.11.0）
 _g = open(os.path.join(HERE, '..', 'skills/matcha-analysis/references/writing_matcha.md'), encoding='utf-8').read()
 

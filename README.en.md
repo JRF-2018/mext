@@ -143,6 +143,7 @@ mext sensitivity X.mext                           # sensitivity: which premises 
 mext connectives X.mext                           # sensitivity to AND / OR
 mext scenarios examples/sublease_scenarios.mext   # run several cases ([scenario]) on one set of norms and check expectations
 mext scenarios NEW.mext --against OLD.mext        # run the same cases on an old transcription too (regression check for amendments)
+mext frames examples/rival_answers.mext           # solve again under each answer to the same question (?); examine one with explain / summary --frame NAME
 mext conflicts X.mext                             # with the facts left open, search for unresolved conflicts, vacuous claims, idle exceptions
 mext points X.mext                                # candidate key points (conflicts, gaps, hinging evaluations / supplied premises, idle requirements / exceptions) by impact
 mext lint X.mext                                  # coarseness of the transcription

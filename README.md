@@ -142,6 +142,7 @@ mext lint examples/sublease.mext                  # 書き起こしの粗さの�
 mext connectives examples/sublease.mext           # 結び方の感度: AND / OR を入れ替えると何が変わるか
 mext scenarios examples/sublease_scenarios.mext   # 一つの規範に複数の事例（[scenario]）をかけ、期待の成否を表にする
 mext scenarios NEW.mext --against OLD.mext        # 同じ事例を旧い書き起こしにもかけ、帰結の変化を示す（改正の回帰検査）
+mext frames examples/rival_answers.mext           # 同じ問い（?）への答えを一つずつ立てて解き直す（個別には explain・summary の --frame 名前）
 mext conflicts X.mext                             # 事実を開いたまま、解消されない衝突・働きえない主張・働かない例外を探す
 mext points X.mext                                # 要点の候補（衝突・飛躍・評価しだい・補った前提しだい・空振り・働かない例外）を影響の順に
 mext audit X.mext                                 # 分析の手順の抜けの点検（✓ / ✗ / －）
