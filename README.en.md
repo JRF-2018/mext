@@ -25,6 +25,22 @@ mext does not judge whether an argument is *true*. It shows what follows within 
 
 There are two kinds of formalization: one that erases the open texture of law and argument, and one that shows where it lies. mext aims at the second. Evaluative requirements ("good cause", "intent", …) are not decided inside the logic but left marked as `@evaluation`s, and when the text alone does not settle a conclusion, mext does not force one: it shows several Extensions.
 
+## Why it helps to argue with mext
+
+mext is not only for analyzing other people's documents; it also helps when you write and revise an argument of your own. Real arguments run "normally this holds, but …", and when a new fact or objection appears, even a correctly derived conclusion is withdrawn. In prose alone, each time you change one point you have to retrace for yourself which conclusions you may still assert. mext computes that.
+
+- **Reservations stay reservations**: exceptions and objections you have not answered yet can stand inside the argument instead of being smoothed away. Unsettled claims split into several Extensions, and you can take out what holds on either side.
+- **You see what to shore up next**: mext lists requirements with no means of proof (`mext lint`), premises whose removal makes a conclusion fail (`mext sensitivity`), and facts whose addition would overturn it (`--additions`). Research and experiments can start where they matter to the conclusion.
+- **Objections can be answered by kind**: "the conclusion is wrong" (`>> not`) and "that reason does not apply here" (`!>`) are written differently. Which one you face changes both the reply and what remains.
+- **You can test how far your answer reaches**: vary the case (`mext scenarios`) or take up another answer to the same question (`mext frames`), and see what can be said and what is left over.
+- **Changes of mind leave a trace**: comparing the versions before and after (`mext diff`) shows what was added and which conclusion it overturned. An earlier judgment need not be dismissed as a mistake; it can be called right on the grounds available then.
+
+**Where a proof tool such as Lean confirms that "if you accept the premises, the conclusion does not move", mext deals with "what moves the conclusion, and how".** This is not something Lean could not express, and mext's own results can be checked in Lean. The difference is that you write, revise and compare whose claim it is and what counts as an exception in a form close to prose. The work can be divided: prove in Lean what must not move, get numbers from simulations, and argue in mext about what they allow you to say.
+
+Some caveats. mext does not think of objections nobody has written. Conclusions depend on how the argument is transcribed, and the correctness of an interpretation is not guaranteed. If established facts contradict each other, mext cannot go on. Nor are the underlying ideas new: default logic goes back to Reiter (1980), and attack relations between arguments to Dung (1995).
+
+To start, see [Building an argument](#building-an-argument-going-back-and-forth-with-simulations).
+
 ## Why mext does without predicate logic
 
 The logic of mext is **default logic at the propositional level** (variable-free, literal propositional default theories). There are no variables and no quantifiers ("for all …", "there is …"). The logic is not classical propositional logic either: it is non-monotonic, and exceptions can defeat conclusions. It can still handle the arguments of real documents because the work is divided as follows.
