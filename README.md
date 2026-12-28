@@ -198,6 +198,7 @@ Claude Code では次のように使う。プラグインとして入れた場�
 - [docs/matcha_grammar.md](docs/matcha_grammar.md): Matcha / Matcha-D の文法（EBNF とレイアウトの規則）
 - [docs/mext.md](docs/mext.md): MEXT（Matcha EXTension notation）の書式、変換規則、Extension と preferred の定義
 - [docs/workflow.md](docs/workflow.md): mext で論証を組み立てる手引き（シミュレーションとの往復、基準の文書に照らした判定、判断の記録と事後の検証）
+- [大きな文書の書き起こし](skills/matcha-analysis/references/large_documents.md): 本一冊などを、要約の骨組みから始めて、答えを左右する章だけ展開する手順（例: [examples/large_document/](examples/large_document/)）
 - [llms.txt](llms.txt): AI 向けの入口（何を頼まれたら、どの文書を読むか）
 
 ## Lean

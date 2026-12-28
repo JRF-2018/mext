@@ -1,5 +1,9 @@
 # 変更履歴（mext）
 
+- **0.15.1**（2026-12-28）: 大きな文書（本一冊など）の手引き（文書と例だけの変更。計算と出力は 0.15.0 と同じ。JRF の提案から）
+  - スキル matcha-analysis に `references/large_documents.md` を足した。問いを決め、章の要約で骨組みを作り、答えを左右する章だけを原文に戻って展開する。覆しうるがまだ書き起こしていない章は `%未展開: …` と書き、`summary` と `sensitivity --additions` に挙げさせる。
+  - 長い .matcha・.mext から一部を抜き出すときの条件（注目する結論の成否が、全体で解いたときと同じ）と確かめ方も、同じ手引きに書いた。
+  - 例 `examples/large_document/`（骨組みのままの `outline.mext` と、第7章を展開した `expanded.mext`）。
 - **0.15.0**（2026-12-26）: 足すと覆る事実（religious_studies からの提案、handoff/2026-12-26-from-religious_studies-what-would-overturn.md）
   - `mext sensitivity --additions`: 感度分析の裏返し。まだ言われていない事実や、立証の手段のない要件を足すと、いま成り立つ結論が覆る極小の組と、覆り方を示す。「外すと崩れる」前提が同じでも、足すと覆る結論と、書かれた候補のどれを足しても残る結論を区別できる。
   - `mext summary`: 最終的な結論の注意に「足すと覆る事実がある（N 組）」を出し、調べた範囲を添える。

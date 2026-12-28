@@ -1,0 +1,105 @@
+@mext 1
+theory: core.matcha
+theory: ch02.matcha
+theory: ch07.expanded.matcha
+source: core.matcha sha256=08a6bc51d06e7819
+source: ch02.matcha sha256=707cb11927865128
+source: ch07.expanded.matcha sha256=7b88749e78a11387
+; MEXT: Matcha EXTension notation。書式は mext の docs/mext.md（スキルでは references/mext.md）を参照。
+
+[ai]
+; AI（または人）の判断。各行の ; 以降に理由を書く。
+;   文言は "…" で囲む（文言に " を含むなら '…' で囲むか、\" と書く）
+;   same "代表の文言" "同じ意味の文言"
+;   neg  "文言A" "文言B"        … B は A の否定
+;   failure "文言" / effect "文言" … 結論を「不成立からの帰結」「成立の効果」と読む
+;   review "事実@評価" ok|doubtful|reject
+;   concern 名 "前提" "前提" …    … 内容の上で一つの争点を共有する前提（感度分析でまとめて外す）
+;   distinct "前提" "前提" …      … 内容の上で互いに独立な前提
+;   connective "主張のラベルか要件の文言" 明示|読み … 結び方（AND/OR）が原文に明示されているか
+;   fact-kind "事実" 記述|仮定|確認済み|著者の主張 … W の事実の種別
+;   supplied "前提" …              … 原文になく、書き起こした者が補った前提
+
+[extra]
+;   fact "文言" / rule "a" & "b" -> "c" / default 名: "a" : "b" / "b" / priority 名1 > 名2
+;   択一 "主張A" | "主張B"   … 並べた主張は高々一つしか成り立たない
+
+[claimed]
+;   E1*: "文言", -"文言"   … 検証したい Extension（* は preferred であることも主張）
+
+; ===== ここから下は mext.py が自動生成（手で直さない） =====
+[atoms]
+k1     claim  "#本書の原則のあてはめ [中心]"  ; core:L5
+f1     fact   "扶養を受ける権利"  ; core:L5,ch07.expanded:L2
+r1     req    "中心／$第2章"  ; core:L6
+r2     req    "中心／%この権利が、本書のいう権利に含まれる"  ; core:L7
+f2     fact   "法律に基づいて給付を求められる"  ; core:L7
+v1     eval   "法律に基づいて給付を求められる@本書のいう権利である"  ; core:L7
+x1     aux    "（core:L5 AND/2 #1）"  ; core:L5
+c1     concl  "譲れる〔扶養を受ける権利〕"  ; core:L8,ch07.expanded:L7
+k2     claim  "#第2章_譲渡の自由 [第2章]"  ; ch02:L2
+f3     fact   "本書"  ; ch02:L2
+r3     req    "第2章／%第2章の要約"  ; ch02:L3
+f4     fact   "第2章の結びは、権利は持ち主が自由に処分できると述べる"  ; ch02:L3
+v2     eval   "第2章の結びは、権利は持ち主が自由に処分できると述べる@原則としての譲渡の自由を説いている"  ; ch02:L3
+c2     concl  "権利は原則として譲れる〔本書〕"  ; ch02:L4
+k3     claim  "#第7章_一身専属の例外 [第7章]"  ; ch07.expanded:L2
+q1     issue  "第7章／? どのような権利が一身専属か"  ; ch07.expanded:L3
+y1     reason "持ち主その人の生活を支える権利は、他人に移すと役目を失う"  ; ch07.expanded:L4
+r4     req    "第7章／%持ち主その人の生活を支える権利であること"  ; ch07.expanded:L5
+f5     fact   "扶養は、受ける人の暮らしに応じて定まる"  ; ch07.expanded:L6
+v3     eval   "扶養は、受ける人の暮らしに応じて定まる@その人の生活を支えるものである"  ; ch07.expanded:L6
+s1     answer "第7章／? どのような権利が一身専属か@答えとして足りる"  ; ch07.expanded:L3
+ab1    ab     "ab(中心)"
+
+[W]
+f1, f2, f3, f4, f5
+
+[rules]
+r1: v1 -> r2  ; core:L7 %この権利が、本書のいう権利に含まれる
+r2: -v1 -> -r2  ; core:L7 %この権利が、本書のいう権利に含まれる（必要条件の否定）
+r3: r1 & r2 -> x1  ; AND
+r4: -r1 -> -x1  ; AND（必要条件の否定）
+r5: -r2 -> -x1  ; AND（必要条件の否定）
+r6: -x1 -> -k1  ; core:L5 要件の否定による主張 中心 の不成立
+r7: v2 -> r3  ; ch02:L3 %第2章の要約
+r8: -v2 -> -r3  ; ch02:L3 %第2章の要約（必要条件の否定）
+r9: -r3 -> -k2  ; ch02:L2 要件の否定による主張 第2章 の不成立
+r10: v3 -> r4  ; ch07.expanded:L5 %持ち主その人の生活を支える権利であること
+r11: -v3 -> -r4  ; ch07.expanded:L5 %持ち主その人の生活を支える権利であること（必要条件の否定）
+r12: y1 & r4 -> q1  ; ch07.expanded:L3 論点「どのような権利が一身専属か」
+r13: -y1 -> -q1  ; ch07.expanded:L3 論点「どのような権利が一身専属か」（必要条件の否定）
+r14: -r4 -> -q1  ; ch07.expanded:L3 論点「どのような権利が一身専属か」（必要条件の否定）
+r15: -q1 -> -k3  ; ch07.expanded:L2 要件の否定による主張 第7章 の不成立
+r16: k2 -> r1  ; ch07.expanded:L6 $第2章 の参照
+r17: -k2 -> -r1  ; ch07.expanded:L6 $第2章 の参照（必要条件の否定）
+
+[defaults]
+e1: f2 : v1, r2 / v1  ; eval core:L7 評価 @本書のいう権利である
+中心: f1, x1 : k1, c1, -ab1 / k1, c1  ; claim core:L5 主張
+e2: f4 : v2, r3 / v2  ; eval ch02:L3 評価 @原則としての譲渡の自由を説いている
+第2章: f3, r3 : k2, c2 / k2, c2  ; claim ch02:L2 主張
+y1: ⊤ : y1 / y1  ; reason ch07.expanded:L4 理由（論証の前提として受け入れる）
+e3: f5 : v3, r4 / v3  ; eval ch07.expanded:L6 評価 @その人の生活を支えるものである
+s1: q1 : s1 / s1  ; answer ch07.expanded:L3 論点の答えとしての評価 @答えとして足りる
+第7章: f1, q1 : k3, -c1 / k3, -c1, ab1  ; claim ch07.expanded:L2 主張
+
+[priority]
+第7章 > 中心
+
+[extensions]
+; 衝突しうるデフォルト: 中心, 第7章
+E1:
+  generating: e1, 中心, e2, 第2章, y1, e3, s1
+  literals: k1, f1, r1, r2, f2, v1, x1, c1, k2, f3, r3, f4, v2, c2, q1, y1, r4, f5, v3, s1
+E2 preferred:
+  generating: e1, e2, 第2章, y1, e3, s1, 第7章
+  literals: f1, r1, r2, f2, v1, x1, -c1, k2, f3, r3, f4, v2, c2, k3, q1, y1, r4, f5, v3, s1, ab1
+
+[marks]
+
+[summary]
+extensions: 2 (preferred: 1)
+skeptical: -c1, k2, c2, k3
+credulous: -c1, k2, c2, k3
+; 検証の範囲: 評価 4 個（未審査 4・ok 0・doubtful 0・reject 0。doubtful と未審査の評価も推論を止めない）。うち論点の答えの評価 1 個（結論には効かない）。最終的な結論 2 個のうち、成り立つもの 1 個、否定の側が成り立つもの 1 個（summary の表では否定の側を「成り立つ」と示す）、理論の中に対立する命題（否定）がないもの 0 個。

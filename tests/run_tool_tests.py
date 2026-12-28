@@ -1747,5 +1747,31 @@ with tempfile.TemporaryDirectory() as _d:
           [_st(_th(_x, r), _c) for r in ('', 'review "@この逆説は、いまの目的には要らない" reject\n')] == ['holds', 'neg'])
     _ds = core.mc.check_text('#A <= 甲: ( ? 問い ~> 理由だ@理由の評価 => %規範 <= 事実だ@事実の評価 ) >> 結論 as A\n')[1]
     check('構文チェッカ: ~> の理由に付けた @評価 は読まれないと警告する', len(_ds) == 1 and '~>' in _ds[0].msg, '; '.join(map(str, _ds)))
+# --- 大きな文書の手引き（large_documents.md）: 「%未展開: …」は lint の穴に数えず、足すと覆る事実に出る。抜き出しの誤りは diff で分かる（0.15.1）
+with tempfile.TemporaryDirectory() as _d:
+    import shutil
+    _ex = os.path.join(HERE, '..', 'examples', 'large_document')
+    for _n in os.listdir(_ex):
+        shutil.copy(os.path.join(_ex, _n), _d)
+
+    def _run(*a):
+        o = io.StringIO()
+        with contextlib.redirect_stdout(o), contextlib.redirect_stderr(io.StringIO()):
+            try:
+                core.main(list(a))
+            except SystemExit:
+                pass
+        return o.getvalue()
+    _o, _e, _p = (os.path.join(_d, n + '.mext') for n in ('outline', 'expanded', 'part'))
+    _s = _run('lint', _o)
+    check('大きな文書: 未展開の要件を lint の「立証の手段のない要件」に数えない', '立証の手段のない要件' not in _s and '警告 0 件' in _s, _s)
+    check('大きな文書: summary が、足すと覆る事実があると注意する', '**足すと覆る事実がある**（1 組' in _run('summary', _o))
+    _s = _run('sensitivity', _o, '--additions')
+    check('大きな文書: --additions が未展開の章を挙げる', '第7章の例外がこの問いに及ぶ | ch07:' in _s and '| 譲れる〔扶養を受ける権利〕 | 否定に転じる | {a1} |' in _s, _s)
+    _s = _run('diff', _o, _e)
+    check('大きな文書: 展開で答えが否定に転じたことを diff が示す', '**否定に転じた**: 「譲れる〔扶養を受ける権利〕」' in _s, _s)
+    _run('init', '--solve', os.path.join(_d, 'core.matcha'), os.path.join(_d, 'ch02.matcha'), '-o', _p)
+    _s = _run('diff', _e, _p)
+    check('大きな文書: 例外を落とした抜き出しは、全体との diff で成否の違いとして出る', '譲れる〔扶養を受ける権利〕' in _s.split('## 原子の増減')[0], _s)
 print(f'失敗 {fail} 件')
 sys.exit(1 if fail else 0)
