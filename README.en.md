@@ -140,7 +140,7 @@ Without the skills installed, or with another AI, say:
 
 mext can also be used to **build** an argument, not only to analyze an existing document. Write the claim you want to show as a Matcha-D skeleton, and use the gaps mext shows (requirements with no means of proof) and the decisive premises (those whose removal makes a conclusion fail) to design simulations or data analysis. Turn their results into facts deterministically, solve again, and decide the next step. The loop, how to ask an AI, and the rules for the AI (write predictions and thresholds first; never move them afterwards to get a conclusion) are in [docs/workflow.md](docs/workflow.md) (in Japanese). The worked example is Part 3 of the notebook in [wallerstein_theory](https://github.com/JRF-2018/wallerstein_theory), where mext was born.
 
-For a **large document** such as a whole book, mext does not transcribe everything: the AI fixes one question, writes a skeleton from chapter summaries, and expands only the chapters that can change the answer ([large_documents.md](skills/matcha-analysis/references/large_documents.md), in Japanese; example: [examples/large_document/](examples/large_document/)).
+For a **large document** such as a whole book, the AI by default fixes a question, writes a skeleton from chapter summaries, and expands the chapters that can change the answer; ask for the whole book and it works through all of it ([large_documents.md](skills/matcha-analysis/references/large_documents.md), in Japanese; example: [examples/large_document/](examples/large_document/)).
 
 > Following docs/workflow.md of https://github.com/JRF-2018/mext, argue for "[claim]". Go back and forth between simulations and mext, and stop after each round to report.
 

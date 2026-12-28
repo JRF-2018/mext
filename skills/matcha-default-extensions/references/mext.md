@@ -156,7 +156,7 @@ Matcha には import がないので、一つの理論を複数のファイル�
 - 位置は「ファイル名:L12」で表示する。自動で付けるデフォルトの名前も「ファイル名.L12」の形になる。
 - 構文チェックは `matcha-check --shared-labels A.matcha B.matcha` で行う（単独で検査すると、別ファイルのラベルは未定義のエラーになる）。
 
-本一冊のような大きな文書を、骨組みと章のファイルに分けて書き、答えを左右する章だけを展開する手順は、スキル matcha-analysis の `references/large_documents.md` にある（例: `examples/large_document/`）。
+本一冊のような大きな文書を、骨組みと章のファイルに分けて書き、答えを左右する章から展開する手順は、スキル matcha-analysis の `references/large_documents.md` にある（例: `examples/large_document/`）。
 
 ## 5. コマンド
 
