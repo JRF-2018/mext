@@ -378,6 +378,38 @@ def write_or_print(text, out):
         print(text)
 
 
+def load_against(path, mf):
+    """--against の相手の (omf, 理論)。新しい側 mf のシナリオの事例の評価（fact "記述@評価" -> "要件"）も、相手の理論に入れて作る。
+    入れないと、要件が相手にあっても事実が飛ばされ、見かけの変化が出る（0.15.3）。評価の審査が相手になければ、新しい側のものを使う
+    （同じ事例の同じあてはめなので）。相手に要件がないものは、これまでどおり、どこにも効かない事実として飛ばす"""
+    omf = core.MextFile(path).load()
+    pes = [pe for sc in mf.scenarios for _, ln in sc['lines'] for pe in [core.parse_scenario_eval(core.split_note(ln)[0].strip())] if pe]
+    if pes:
+
+        def reviews(m):
+            ai = core.AIDirectives()
+            for i, ln in m.ai_lines:
+                if ln.strip().startswith('review'):
+                    core.parse_ai_line(ln, ai, i, [])
+            return ai.review
+        old, new = reviews(omf), reviews(mf)
+        for d, ev, _ in pes:
+            full = f'{d}@{ev}'
+            if full in old or '@' + ev in old:
+                continue
+            rv = new.get(full) or new.get('@' + ev)
+            if rv:
+                omf.ai_lines.append((0, f'review {core.qs(full)} {rv[0]}'))
+                old[full] = rv
+        own = omf.scenarios
+        omf.scenarios = own + mf.scenarios
+    n = len(omf.errs)
+    oth, _ = core.build(omf)
+    if pes:
+        omf.scenarios, omf.errs = own, omf.errs[:n]
+    return omf, oth
+
+
 def cmd_scenarios(args):
     mf = core.MextFile(args.file).load()
     for n in mf.notes:
@@ -388,8 +420,7 @@ def cmd_scenarios(args):
         return 1
     rows = run(th, mf)
     if args.against:
-        omf = core.MextFile(args.against).load()
-        oth, _ = core.build(omf)
+        omf, oth = load_against(args.against, mf)
         omf.scenarios = mf.scenarios           # 新しい側のシナリオを旧い理論にかける
         orows = {r['sc']['name']: r for r in run(oth, omf, lenient=True)}
         write_or_print(against_md(th, mf, rows, oth, omf, orows, args.file, args.against), args.output)

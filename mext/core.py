@@ -1020,7 +1020,7 @@ def generating(th, E):
             if all(p in E for p in d.pre) and all(-j not in E for j in d.just)]
 
 
-SMALL_CONFLICTING = 12   # これ以下なら、衝突しうるデフォルトの組を小さい順にすべて試す（Extension の番号の付き方を保つ）
+SMALL_CONFLICTING = 12   # これ以下なら、Extension の番号を、衝突しうるデフォルトの組を小さい順に試したときの順に付ける（_enum_key）
 
 
 def extensions(th, limit_conflicting=30):
@@ -1034,38 +1034,51 @@ def extensions(th, limit_conflicting=30):
     base = fast_closure(th, [])
     if not consistent(base):
         return [INCONSISTENT], conflicting
-    if len(conflicting) > SMALL_CONFLICTING:
-        # 衝突しうるデフォルトが多いときは、全部の組を試す代わりに、採る・採らないを順に決める探索で列挙する。
-        # 採ったデフォルトの正当化が、そこまでの閉包で否定されたら、その先は Extension にならないので打ち切る
-        # （閉包は採るものを増やすほど大きくなる）。どの Extension E も、E と無矛盾な衝突しうるデフォルトをすべて採る枝で見つかる
-        def search(i, chosen, S):
-            if not consistent(S) or any(-j in S for d in chosen for j in d.just):
-                return
-            if i == len(conflicting):
-                if S not in found and is_extension(th, S):
-                    found.append(S)
-                return
-            d = conflicting[i]
-            search(i + 1, chosen + [d], fast_closure(th, safe + chosen + [d]))
-            # 採らない枝: d の前提がすでに満たされ、残りをどう選んでも d の正当化が否定されないなら、
-            # どの Extension でも d は採られる（その Extension は採る枝で見つかる）ので、打ち切る
-            if all(p in S for p in d.pre):
-                U = fast_closure(th, safe + chosen + conflicting[i + 1:])
-                if not any(-j in U for j in d.just):
-                    return
-            search(i + 1, chosen, S)
-        search(0, [], fast_closure(th, safe))
-        return found, conflicting
-    for k in range(len(conflicting) + 1):
-        for G in itertools.combinations(conflicting, k):
-            S = fast_closure(th, safe + list(G))
-            if not consistent(S):
-                continue
-            if S in found:
-                continue
-            if is_extension(th, S):
+    # 全部の組（2 の n 乗通り）を試す代わりに、採る・採らないを順に決める探索で列挙する（0.15.3 から、少ないときも）。
+    # 採ったデフォルトの正当化が、そこまでの閉包で否定されたら、その先は Extension にならないので打ち切る
+    # （閉包は採るものを増やすほど大きくなる）。どの Extension E も、E と無矛盾な衝突しうるデフォルトをすべて採る枝で見つかる
+    def search(i, chosen, S):
+        if not consistent(S) or any(-j in S for d in chosen for j in d.just):
+            return
+        if i == len(conflicting):
+            if S not in found and is_extension(th, S):
                 found.append(S)
+            return
+        d = conflicting[i]
+        if not all(p in S for p in d.pre):
+            # 残りを全部採っても前提が満たされないなら、採っても採らなくても閉包は同じなので、採らない枝だけでよい
+            U = fast_closure(th, safe + chosen + conflicting[i + 1:])
+            if not all(p in U for p in d.pre):
+                search(i + 1, chosen, S)
+                return
+        search(i + 1, chosen + [d], fast_closure(th, safe + chosen + [d]))
+        # 採らない枝: d の前提がすでに満たされ、残りをどう選んでも d の正当化が否定されないなら、
+        # どの Extension でも d は採られる（その Extension は採る枝で見つかる）ので、打ち切る
+        if all(p in S for p in d.pre):
+            U = fast_closure(th, safe + chosen + conflicting[i + 1:])
+            if not any(-j in U for j in d.just):
+                return
+        search(i + 1, chosen, S)
+    search(0, [], fast_closure(th, safe))
+    if len(found) > 1 and len(conflicting) <= SMALL_CONFLICTING:
+        found.sort(key=lambda E: _enum_key(th, safe, conflicting, E))
     return found, conflicting
+
+
+def _enum_key(th, safe, conflicting, E):
+    """Extension の番号の付け方: 衝突しうるデフォルトの組を小さい順（同じ大きさなら並びの順）に試したとき、
+    初めて E を生む組。総当たりで番号を付けていた版（0.15.2 まで）と、同じ番号になる"""
+    use = [i for i, d in enumerate(conflicting) if all(p in E for p in d.pre) and all(c in E for c in d.concl)]
+
+    def gives(ix):
+        return fast_closure(th, safe + [conflicting[i] for i in ix]) == E
+    must = [i for i in use if not gives([x for x in use if x != i])]     # どの組にも欠かせないもの
+    rest = [i for i in use if i not in must]
+    for k in range(len(rest) + 1):
+        hits = [ix for G in itertools.combinations(rest, k) for ix in [sorted(must + list(G))] if gives(ix)]
+        if hits:
+            return len(must) + k, min(hits)
+    return len(conflicting) + 1, []          # Γ(E) = E なら、ここには来ない
 
 
 def priority_closure(pairs, names):
@@ -1622,6 +1635,26 @@ def memo_path(theory_file):
     return theory_file + '.md'
 
 
+def shared_memo(mf):
+    """複数ファイルの理論で、全体で一つのメモ（X.matcha.md）。.mext の名前から、X.v2.mext・X.check.mext のような
+    点の後ろを順に落として探す。なければ None（ファイルごとのメモと同じものなら、数えない）"""
+    files = mf.theory_files()
+    if len(files) < 2:
+        return None
+    d, name = os.path.split(os.path.abspath(mf.path))
+    while '.' in name:
+        name = name.rsplit('.', 1)[0]
+        m = os.path.join(d, name + '.matcha.md')
+        if os.path.exists(m):
+            return None if os.path.normpath(m) in [os.path.normpath(memo_path(os.path.abspath(f))) for f in files] else m
+    return None
+
+
+def memo_files(mf):
+    """書き起こしのメモのうち、いまあるもの（ファイルごとのメモと、全体で一つのメモ）"""
+    return [m for m in map(memo_path, mf.theory_files()) if os.path.exists(m)] + [m for m in [shared_memo(mf)] if m]
+
+
 def source_lines(mf):
     """元の .matcha と、あれば書き起こしのメモの、ハッシュ値（書き起こしの後に誰かが手を入れたかを見分けるため）"""
     out = []
@@ -1631,6 +1664,9 @@ def source_lines(mf):
         m = memo_path(f)
         if os.path.exists(m):
             out.append(f'source: {os.path.relpath(m, base)} sha256={file_hash(m)}')
+    m = shared_memo(mf)
+    if m:
+        out.append(f'source: {os.path.relpath(m, base)} sha256={file_hash(m)}')
     return out
 
 

@@ -846,8 +846,8 @@ def connective_groups(th):
 def connective_names(th, f, g, claim, req):
     """結び方の組を [ai] connective で指せる名前"""
     names = [f'L{g.line}']
-    if len(th.files) > 1:
-        names.append(f'{os.path.splitext(os.path.basename(f))[0]}:L{g.line}')
+    if len(th.files) > 1:      # 拡張子はあってもなくてもよい（connectives の表の位置をそのまま写せるように。0.15.3）
+        names += [f'{os.path.splitext(os.path.basename(f))[0]}:L{g.line}', f'{os.path.basename(f)}:L{g.line}']
     if req is not None and req.head:
         names += [req.head, f'%{req.head}', f'「{req.head}」', f'? {req.head}', f'?{req.head}']
     if claim is not None:
@@ -862,6 +862,12 @@ def connective_record(th, f, g, claim, req):
         if nm in getattr(th, 'connectives', {}):
             return th.connectives[nm][0], nm
     return None, None
+
+
+def connective_unmatched(th):
+    """[ai] connective の宛先のうち、二つ以上を並べたどの箇所にも当たらないもの（効いていない）"""
+    known = {nm for f, g, claim, req in connective_groups(th) for nm in connective_names(th, f, g, claim, req)}
+    return [t for t in getattr(th, 'connectives', {}) if t not in known]
 
 
 def concl_status(th):
@@ -910,6 +916,13 @@ def connectives_md(th, rows, path):
               '(output of mext connectives: each AND / OR joining two or more items is flipped in turn and the theory recomputed, '
               'showing where skeptical consequences (conclusions, claims) change. Whether a connective is explicit in the source is '
               'an AI judgment recorded by [ai] connective)'), '']
+    miss = connective_unmatched(th)
+    if miss:
+        out += [_t('**注意**: [ai] connective の宛先 {x} が、並べたどの箇所にも当たらない（効いていないので、下では未記録になる）。'
+                   '下の表の「位置」か、主張のラベル、要件・論点の文言で指す。',
+                   '**Notice**: [ai] connective target(s) {x} match no place that combines two or more items (they have no effect, so the place '
+                   'stays unrecorded below). Use the “place” shown in the table, a claim label, or a requirement or issue text.',
+                   x=join(q(x) for x in miss)), '']
     dec = [r for r in rows if r['lost'] or r['gained'] or r['dep_change']]
     rec = {k: sum(1 for r in dec if r['record'] == k) for k in ('明示', '読み', None)}
     out.append(_t('並べた箇所 {n} か所のうち、入れ替えると帰結か、最終的な結論の依存（単独で外すと結論が消える前提）が変わるもの {d} か所'
@@ -968,6 +981,9 @@ def changed(mf):
         rel = os.path.relpath(m, base)
         if os.path.exists(m) and rel not in mf.sources:
             out.append((rel, 'new'))
+    m = core.shared_memo(mf)      # 全体で一つのメモ。0.15.2 までの記録には入らないので、変わったかは言えない
+    if m and os.path.relpath(m, base) not in mf.sources:
+        out.append((os.path.relpath(m, base), 'unrecorded'))
     return out
 
 
@@ -978,14 +994,15 @@ def cmd_changed(args):
                  '{f} has no source: lines (made before mext 0.3.3); changes cannot be determined', f=args.file))
         return 2
     ja = _L({'unchanged': ('変わっていない', 'unchanged'), 'changed': ('**変わった**', '**changed**'),
-             'missing': ('見つからない', 'missing'), 'new': ('**記録の後にできた**', '**created after the record**')})
+             'missing': ('見つからない', 'missing'), 'new': ('**記録の後にできた**', '**created after the record**'),
+             'unrecorded': ('記録がない（全体で一つのメモ。init / solve し直すと記録する）', 'not recorded (memo shared by all files; init or solve again to record it)')})
     rows = changed(mf)
     print(_t('# 記録の後の変更: {f}\n', '# Changes since the record: {f}\n', f=os.path.basename(args.file)))
     print(_t('（mext changed の出力。この .mext を最後に init / solve した時点のハッシュ値と、今のファイルを比べた）\n',
              '(output of mext changed: hashes recorded when this .mext was last init/solved, compared with the current files)\n'))
     for rel, st in rows:
         print(f'- {rel}: {ja[st]}')
-    return 1 if any(st != 'unchanged' for _, st in rows) else 0
+    return 1 if any(st not in ('unchanged', 'unrecorded') for _, st in rows) else 0
 
 
 # ---------------------------------------------------------------------------
@@ -1703,13 +1720,12 @@ def lint(th, mf, exts=None, pref=None):
                            n=len(miss), x=join(f'L{ln}' + (f' {q(t[:24] + ("…" if len(t) > 24 else ""))}') for ln, t in miss[:6])
                            + ('…' if len(miss) > 6 else ''))))
     # [ai] connective の宛先が、どの結び方の組にも当たらない（効いていない）
-    known = {nm for f, g, claim, req in connective_groups(th) for nm in connective_names(th, f, g, claim, req)}
-    for t in getattr(th, 'connectives', {}):
-        if t not in known:
-            out.append((W, '[ai]', '効いていない判断',
-                        _t('[ai] connective の宛先「{x}」が、二つ以上を並べたどの箇所にも当たらない（効いていない）。'
-                           '主張のラベル、要件・論点の文言、または L行番号で指す', '[ai] connective target “{x}” matches no place that combines two or more items '
-                           '(it has no effect). Use a claim label, a requirement or issue text, or L<line>', x=t)))
+    for t in connective_unmatched(th):
+        out.append((W, '[ai]', '効いていない判断',
+                    _t('[ai] connective の宛先「{x}」が、二つ以上を並べたどの箇所にも当たらない（効いていない）。'
+                       '主張のラベル、要件・論点の文言、または L行番号（複数ファイルなら「ファイル名:L行番号」）で指す',
+                       '[ai] connective target “{x}” matches no place that combines two or more items '
+                       '(it has no effect). Use a claim label, a requirement or issue text, or L<line> (file:L<line> with several files)', x=t)))
     if norms_open:
         out.append((I, _t('全体', 'whole'), '立証の手段のない要件',
                     _t('規範だけの書き起こし（options: norms-only）なので、事実も下位の要件もない要件 {n} 個（{x}）は、シナリオの fact で与える要件として扱い、'
@@ -2033,6 +2049,9 @@ def cmd_snapshot(args):
             if os.path.dirname(p) else 'theory: ' + mapping.get(p, p)
     txt = re.sub(r'(?m)^theory:\s*(\S+)', fix, txt)
     txt = re.sub(r'(?m)^source:\s*(\S+)', lambda m: 'source: ' + mapping.get(os.path.basename(m.group(1)), m.group(1)), txt)
+    # connective の宛先の「ファイル名:L行番号」も、写しのファイル名に合わせる（合わせないと、保存した版で効かない。0.15.3）
+    stems = {os.path.splitext(a)[0]: os.path.splitext(b)[0] for a, b in mapping.items()}
+    txt = re.sub(r'(?m)^(\s*connective\s+["「\']?)([^"」\'\n]+?)((?:\.matcha)?:L\d+)', lambda m: m.group(1) + stems.get(m.group(2), m.group(2)) + m.group(3), txt)
     open(dst_mext, 'w', encoding='utf-8').write(txt)
     print(_t('{m} と {f} に保存しました（書き起こしを直したら mext diff {a} {b} で比べる）',
              'saved {m} and {f} (after revising the transcription, compare with mext diff {a} {b})',
@@ -2082,7 +2101,7 @@ def audit(path):
             add(False, _t('書き起こしの記録', 'transcription record'),
                 _t('{f} に source: の記録がない', '{f} has no source: lines', f=os.path.basename(check)))
         else:
-            ch = [(r, st) for r, st in changed(cmf) if st != 'unchanged']
+            ch = [(r, st) for r, st in changed(cmf) if st not in ('unchanged', 'unrecorded')]
             add(True if not ch else False, _t('書き起こしの後の変更', 'changes after transcription'),
                 _t('なし', 'none') if not ch else join(f'{r}: {st}' for r, st in ch)
                 + _t('（人の改訂なら、原文を読み直してその版を正とする手順をとったか）',
@@ -2090,7 +2109,7 @@ def audit(path):
     else:
         add(None, _t('書き起こしの記録', 'transcription record'),
             _t('X.check.mext がない（matcha分析を経ていない理論なら、問題ない）', 'no X.check.mext (fine if the theory did not come from a matcha analysis)'))
-    memo = [core.memo_path(f) for f in files if os.path.exists(core.memo_path(f))]
+    memo = core.memo_files(mf)
     add(True if memo else None, _t('書き起こしのメモ', 'transcription memo'),
         join(os.path.basename(m) for m in memo) if memo else _t('なし', 'none'))
     # 構文と書き起こしの検査

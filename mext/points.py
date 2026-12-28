@@ -331,10 +331,39 @@ def collect(th, mf, path, do_conflicts=True, size='auto', limit=200, case_facts=
     return pts, info
 
 
+def working_claims(row, k, keys):
+    """鍵 k の結論かその否定を結論とする主張のうち、この事例の preferred Extension のどれかで働くもの"""
+    t = row['th']
+    gen = {n for E, p in zip(row['exts'], row['pref']) if p for n in core.generating(t, E)}
+    return [d for d in t.defaults.values() if d.kind == 'claim' and d.name in gen and any(keys[abs(c)] == k for c in d.concl[1:])]
+
+
+def divided_where(th0, oth0, r, o, ks, limit=3):
+    """読みで結論が分かれた所: この事例で、一方の読みでだけその結論（か否定）に働く主張。対応はラベルでとる（0.15.3）。
+    位置は本体の行。本体にない主張は、別の読みの行にその旨を添える"""
+    out = {}
+    for k in ks:
+        a, b = ({(d.name if d.name in th.labels else (side, d.name)): d for d in working_claims(row, k, scenarios.atom_keys(th))}
+                for side, th, row in ((0, th0, r), (1, oth0, o)))
+        only = [x for x in b if x not in a] + [x for x in a if x not in b]
+        for x in only or list(a):
+            if x in out:
+                continue
+            here = th0.defaults.get(x) if isinstance(x, str) else a.get(x)
+            d, th = (here, th0) if here is not None else (b[x], oth0)
+            out[x] = d.name + ' ' + loc(th, d.line, getattr(d, 'file', None)) + ('' if th is th0 else _t('（別の読み）', ' (other reading)'))
+    xs = list(out.values())
+    if not xs:       # どちらでも働く主張がない（矛盾・preferred なしなど）: 結論を持つ主張を挙げる
+        keys = scenarios.atom_keys(th0)
+        return join(dict.fromkeys(w for l in core.final_conclusions(th0) if keys[abs(l)] in ks for w in [claims_where(th0, l, 1)] if w))
+    return join(xs[:limit]) + (_t(' ほか {n}', ' and {n} more', n=len(xs) - limit) if len(xs) > limit else '')
+
+
 def reading_points(th0, mf, path, alt_path, scenario=None):
     """別の読み（X.alt-*.mext）にかけて、最終的な結論の成否が変わる事例: 「読みしだい」の候補（0.10.2）。
     事例は、書かれた事実（規範だけの書き起こしでなければ）と、本体の [scenario]（--scenario ならその一つ）"""
-    omf, oth0, _ = analysis.load(alt_path)
+    analysis.warn_mismatch(core.MextFile(alt_path).load())
+    omf, oth0 = scenarios.load_against(alt_path, mf)
     keys, okeys = scenarios.atom_keys(th0), scenarios.atom_keys(oth0)
     finals = {keys[abs(l)]: abs(l) for l in core.final_conclusions(th0)}
     finals.update({okeys[abs(l)]: None for l in core.final_conclusions(oth0) if okeys[abs(l)] not in finals})
@@ -342,7 +371,7 @@ def reading_points(th0, mf, path, alt_path, scenario=None):
     if scenario is None and 'norms-only' not in mf.options:
         def row(t):
             exts, pref, sk, cr = scenarios.solve_status(t)
-            return {'sk': sk, 'cr': cr, 'inconsistent': bool(core.w_conflicts(t)), 'nopref': scenarios.no_preferred(t, exts, pref)}
+            return {'th': t, 'exts': exts, 'pref': pref, 'sk': sk, 'cr': cr, 'inconsistent': bool(core.w_conflicts(t)), 'nopref': scenarios.no_preferred(t, exts, pref)}
         cases.append((_t('書かれた事実', 'the written facts'), row(th0), row(oth0)))
     scs = [x for x in mf.scenarios if scenario is None or x['name'] == scenario]
     if scs:
@@ -363,8 +392,7 @@ def reading_points(th0, mf, path, alt_path, scenario=None):
         diffs = [(k, a.get(k, 'none'), b.get(k, 'none')) for k in finals if (k in a or k in b) and a.get(k, 'none') != b.get(k, 'none')]
         if not diffs:
             continue
-        ls = [finals[k] for k, _, _ in diffs if finals[k]]
-        where = join(dict.fromkeys(claims_where(th0, l, 1) for l in ls)) if ls else ''
+        where = divided_where(th0, oth0, r, o, [k for k, _, _ in diffs])
         what = join(_t('{k}（この読みでは{x}、別の読みでは{y}）', '{k} ({x} on this reading, {y} on the other)',
                        k=q(scenarios.key_text(th0, oth0, k)), x=scenarios.st_text(x), y=scenarios.st_text(y)) for k, x, y in diffs)
         pts.append(Point('reading', 3, where,

@@ -230,6 +230,7 @@ Pitfalls in English text: a line ending in "… as drivers" is read as a label (
 ```bash
 python3 tests/run_tests.py       # syntax checker
 python3 tests/run_mext_tests.py  # Extensions
+python3 tests/run_enum_tests.py # enumeration checked against naive brute force
 python3 tests/run_tool_tests.py  # analysis commands, and English output
 ```
 

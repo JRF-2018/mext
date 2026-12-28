@@ -1773,5 +1773,48 @@ with tempfile.TemporaryDirectory() as _d:
     _run('init', '--solve', os.path.join(_d, 'core.matcha'), os.path.join(_d, 'ch02.matcha'), '-o', _p)
     _s = _run('diff', _e, _p)
     check('大きな文書: 例外を落とした抜き出しは、全体との diff で成否の違いとして出る', '譲れる〔扶養を受ける権利〕' in _s.split('## 原子の増減')[0], _s)
+# --- 大きな文書を実際に使って見つかった直し（0.15.3）
+with tempfile.TemporaryDirectory() as _d:
+    def _w(n, s):
+        open(os.path.join(_d, n), 'w', encoding='utf-8').write(s)
+        return os.path.join(_d, n)
+    _w('b.core.matcha', '#原則 <= 甲: (\n    %成人である\n    %自分だけにかかわる\n) >> not 強制できる as 原則\n')
+    _w('b.ch1.matcha', '#未成年 <= 甲: (\n    %判断力がない\n) >> 強制できる as 未成年 !> $原則\n')
+    _w('b.alt.matcha', '#橋 <= 甲: (\n    %橋が危ない <= 橋の板が割れている@渡れば落ちる\n) >> 強制できる as 橋 !> $原則\n')
+    _w('b.matcha.md', '# メモ\n')
+    _sc = ('[scenario 子]\nfact "甲は六歳である@判断力はまだない" -> "未成年／%判断力がない"\n'
+           '[scenario 橋]\nfact "原則／%成人である"\nfact "原則／%自分だけにかかわる"\n')
+    _hd = '@mext 1\noptions: norms-only\ntheory: b.core.matcha\ntheory: b.ch1.matcha\n'
+    _new = _w('b.mext', _hd + '[ai]\nconnective "b.core.matcha:L1" 読み ; 表の形\nreview "@判断力はまだない" ok ; 事例\n' + _sc)
+    _old = _w('b.skeleton.mext', _hd)
+    _mf, _t, _ = analysis.load(_new)
+    _r = analysis.connective_sensitivity(_t, _mf)
+    check('connective: 表に出る位置（拡張子つき）をそのまま書ける', [r['record'] for r in _r if r['where'] == 'b.core.matcha:L1'] == ['読み'], str(_r))
+    check('connective: 当たっていれば注意は出ない', '**注意**' not in analysis.connectives_md(_t, _r, _new))
+    _bad = _w('b.bad.mext', _hd + '[ai]\nconnective "b.core:L9" 読み\n')
+    _mf, _t, _ = analysis.load(_bad)
+    check('connective: 当たらない宛先を connectives の冒頭で知らせる', '「b.core:L9」 が、並べたどの箇所にも当たらない' in analysis.connectives_md(_t, analysis.connective_sensitivity(_t, _mf), _bad))
+    check('メモ: 複数ファイルなら、全体で一つのメモを audit が見つける', ('ok', '書き起こしのメモ', 'b.matcha.md') in analysis.audit(_new), str(analysis.audit(_new)))
+    _mf = core.MextFile(_new).load()
+    _mf.sources = {'b.core.matcha': 'x'}
+    check('メモ: 前の版の記録にない共通のメモは、変更に数えない', ('b.matcha.md', 'unrecorded') in analysis.changed(_mf))
+    check('メモ: 共通のメモのハッシュ値を記録する', any(x.startswith('source: b.matcha.md sha256=') for x in core.source_lines(_mf)))
+    with contextlib.redirect_stdout(io.StringIO()):
+        core.main(['snapshot', _new, '--tag', 'skel'])
+    _mf, _t, _ = analysis.load(os.path.join(_d, 'b.skel.mext'))
+    check('snapshot: ファイル名つきの connective の宛先が、残した版でも効く', _t.connectives and not analysis.connective_unmatched(_t), str(_t.connectives))
+    from mext import scenarios as _scn, points as _pts
+    _mf = core.MextFile(_new).load()
+    _th1 = core.build(_mf)[0]
+    _omf, _oth = _scn.load_against(_old, _mf)
+    _c = core.lit_from_text(_oth, '強制できる')
+    _omf.scenarios = _mf.scenarios
+    _rows = {r['sc']['name']: r for r in _scn.run(_oth, _omf, lenient=True)}
+    check('scenarios --against: 事例の評価は、要件が旧い側にもあれば働く', _c in _rows['子']['sk'] and not _rows['子']['notes'], str(_rows['子']['notes']))
+    check('scenarios --against: 評価の審査は、新しい側のものを使う', _oth.eval_status.get('甲は六歳である@判断力はまだない') == 'ok', str(_oth.eval_status))
+    _alt = _w('b.alt-x.mext', _hd + 'theory: b.alt.matcha\n')
+    _p, _n = _pts.reading_points(_th1, _mf, _new, _alt)
+    check('points --against: 位置に、一方の読みでだけ働く主張を挙げる',
+          len(_p) == 1 and '橋 b.alt:L1' in _p[0].where and '（別の読み）' in _p[0].where and '未成年' not in _p[0].where, str([(x.where, x.what) for x in _p]))
 print(f'失敗 {fail} 件')
 sys.exit(1 if fail else 0)

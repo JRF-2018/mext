@@ -232,6 +232,7 @@ Claude Code では次のように使う。プラグインとして入れた場�
 ```bash
 python3 tests/run_tests.py       # 構文チェッカの回帰テスト
 python3 tests/run_mext_tests.py  # Extension の回帰テスト
+python3 tests/run_enum_tests.py # Extension の列挙を、素朴な総当たりと突き合わせる
 python3 tests/run_tool_tests.py  # 分析コマンド（sensitivity / lint / diff / audit など）と英語の出力の回帰テスト
 ```
 
