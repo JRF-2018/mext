@@ -1541,6 +1541,124 @@ with tempfile.TemporaryDirectory() as _d:
     finally:
         core.set_lang('ja')
 
+# --- 見方の宣言: ? 問い: ( $甲 & not $乙 )@評価 as 名前（0.16.0。mext-examples からの依頼）
+with tempfile.TemporaryDirectory() as _d:
+    def _run(*a):
+        o = io.StringIO()
+        with contextlib.redirect_stdout(o), contextlib.redirect_stderr(io.StringIO()):
+            try:
+                rc = core.main(list(a))
+            except SystemExit as e:
+                rc, _ = e.code, o.write(str(e.code))
+        return rc, o.getvalue()
+
+    def _mk(name, src, ai='', tail=''):
+        open(os.path.join(_d, name + '.matcha'), 'w', encoding='utf-8').write(src)
+        f = os.path.join(_d, name + '.mext')
+        open(f, 'w', encoding='utf-8').write(f'@mext 1\ntheory: {name}.matcha\n\n[ai]\n{ai}\n{tail}')
+        return f
+
+    def _ans(label, q_, concl, name=''):
+        return f'#{label}説 <= 事案: (\n    ? {q_}{name}\n      => %規範{label}\n        <= 事実{label}@評価{label}\n) >> {concl} as {label}\n\n'
+    _base = (_ans('A', '許されるか', '許される', ' as 甲の答え') + _ans('B', '許されるか', 'not 許される') + _ans('C', '許されるか', '条件つきで許される')
+             + _ans('P', '争えるか', '争える') + _ans('Q', '争えるか', 'not 争える') + '#利益説 <= 事案: (\n    %利益 <= 事実R@評価R\n) >> 利益がある as R\n\n')
+
+    def _msgs(src, level='error'):
+        return [str(d) for d in core.mc.check_text(_base + src)[1] if d.level == level]
+
+    def _view(src, name):
+        t = theory(_mk('v', _base + src))
+        v = next(v for v in t.views if v['name'] == name)
+        ft = core.frames_module().frame_theory(t, [name])
+        nm = lambda ls: {analysis.owner_name(t, o) for o in ls}
+        return nm(v['take']), nm(v['drop']), nm(ft.frame_out)
+    # 書き方: & でも改行でも、not でも ! でも、答えの名前でも同じ
+    for _s in ('? 許されるか: ( not $A & not $B & $C )@丁から見て足りる as E\n', '? 許されるか: (\n    not $甲の答え\n    !$B\n    $C\n)@丁から見て足りる as E\n',
+               '? 許されるか: ( not $A & !$B & $C ) as E\n', ':: 見方\n    ? 許されるか: ( not $A & not $B & $C )@x as E\n'):
+        check('見方の宣言: 書き方の違いで中身が変わらない', not core.mc.check_text(_base + _s)[1] and _view(_s, 'E') == ({'C'}, {'A', 'B'}, {'A', 'B'}), _s + str(core.mc.check_text(_base + _s)[1]))
+    check('見方: 挙げた答えの問いの、ほかの答えも外す', _view('? 許されるか: ( $C )@x as E\n', 'E') == ({'C'}, set(), {'A', 'B'}))
+    check('見方: 同じ問いの二つの答えを一緒に採れる', _view('? 許されるか: ( $B & $C )@x as E\n', 'E')[2] == {'A'})
+    check('見方: not だけなら、挙げたものだけを外す', _view('? 許されるか: ( not $A & not $R )@x as E\n', 'E') == (set(), {'A', 'R'}, {'A', 'R'}))
+    # 積み重ね
+    _e = '? 許されるか: ( $C )@x as E\n'
+    check('見方の積み重ね: 二つの問いの見方を足し合わせる', _view(_e + '? 争えるか: ( $P )@x as F\n? 両方: ( $E & $F )@x as G\n', 'G') == ({'C', 'P'}, set(), {'A', 'B', 'Q'}))
+    check('見方の積み重ね: 足した答えは、参照先の答えと一緒に採る（ほかの答えを外すのは足し合わせた後）', _view(_e + '? 許されるか: ( $E & $B )@x as G\n', 'G')[2] == {'A'})
+    check('見方の積み重ね: 直接書いた行が参照先に勝つ', _view(_e + '? 許されるか: ( $E & not $C & $B )@x as G\n', 'G') == ({'B'}, {'C'}, {'A', 'C'}))
+    check('見方の積み重ね: 後に書いた見方も、二段の参照も引ける', _view('? 両方: ( $F & $P )@x as G\n? 許されるか: ( $E & not $R )@x as F\n' + _e, 'G') == ({'C', 'P'}, {'R'}, {'A', 'B', 'Q', 'R'}))
+    _x = _e + '? 許されるか: ( not $C )@x as F\n'
+    check('見方の積み重ね: 参照先どうしが食い違えばエラー', any('食い違っています' in m for m in _msgs(_x + '? 両方: ( $E & $F )@x as G\n')))
+    check('見方の積み重ね: 食い違いは、直接書けば決まる', not _msgs(_x + '? 両方: ( $E & $F & $C )@x as G\n') and _view(_x + '? 両方: ( $E & $F & $C )@x as G\n', 'G')[0] == {'C'})
+    # 間違った書き方
+    for _s, _w in (('? 許されるか: ( $E & $C )@x as E\n', '循環'), ('? 甲: ( $F )@x as E\n? 乙: ( $E )@x as F\n', '循環'), (_e + '? 許されるか: ( not $E )@x as F\n', 'not は付けられません'),
+                   ('? 許されるか: ( not $A, not $B, $C )@x as E\n', '& か改行'), ('? 許されるか: ( $A | $B )@x as E\n', '& か改行'), ('? 許されるか: ( $A & not $甲の答え )@x as E\n', '両方に'),
+                   ('? 許されるか: ( $R )@x as E\n', 'どの問い'), ('? 許されるか: ( not $Z )@x as E\n', '定義されていません'), ('? 許されるか: ( $C )@x as A\n', '重複'),
+                   (_e + '#後 <= 事案: (\n    $E\n) >> 後の結論 as Z\n', '見方の名前なので'), (_e + ':: 優先 $E > $A\n', '見方の名前なので'),
+                   (_e + '#後 <= 事案: (\n    %要件 <= 事実@評価\n) >> 後の結論 as Z !> $E\n', '見方の名前なので')):
+        check('見方の誤り: ' + _w, any(_w in m for m in _msgs(_s)), _s + str(_msgs(_s)))
+    check('見方の中の事実の名前は挙げられない', any('見方に挙げられるのは' in m for m in _msgs('#後 <= 事案: (\n    %要件 <= 事実@評価 as 事\n) >> 後の結論\n? 許されるか: ( $事 )@x as E\n')))
+    check('警告: as のない not つきの並びと、要件の文言に混じった $ラベル', any('as 名前' in m for m in _msgs('? 許されるか: ( !$A & $C )@x\n', 'warning'))
+          and any('文字として' in m for m in _msgs('#後 <= 事案: (\n    not $A\n    %要件 <= 事実@評価\n) >> 後の結論\n', 'warning')))
+    _t = theory(_mk('v', _base + '? 許されるか: ( $C )@x\n'))
+    check('as のない外側の論点は、今までどおり理論に入る', not _t.views and any(x['key'] == '? 許されるか' for x in _t.issue_status))
+    # 理論は、見方の宣言の有無で変わらない
+    _g = _e + '? 争えるか: ( $E & $P & not $R )@丁から見て足りる as G\n'
+    _t0, _t1 = theory(_mk('n', _base)), theory(_mk('v', _base + _g))
+    check('見方の宣言は、原子も規則もデフォルトも最終的な結論も変えない', list(_t0.atoms) == list(_t1.atoms) and len(_t0.rules) == len(_t1.rules) and list(_t0.defaults) == list(_t1.defaults)
+          and core.final_conclusions(_t0) == core.final_conclusions(_t1) and core.solve(_t0)[0] == core.solve(_t1)[0])
+    _f = _mk('v', _base + _g, 'review "G" doubtful ; 丁の文章にはない\n')
+    _mf, _t, _ = analysis.load(_f)
+    check('見方の並びは、結び方の候補にならない', len(analysis.connective_groups(_t)) == len(analysis.connective_groups(_t0)))
+    check('見方の審査: 名前で引け、効いていない [ai] とは言わない', [v['review'] for v in _t.views] == [None, 'doubtful'] and not _mf.errs, str(_mf.errs))
+    check('見方の審査: 名前@評価 でも引ける', theory(_mk('v2', _base + _g, 'review "G@丁から見て足りる" ok\n')).views[1]['review'] == 'ok')
+    check('audit: 未審査の見方を挙げる', any('見方' in i and ok == 'ng' and '「E」' in m and '「G」' not in m for ok, i, m in analysis.audit(_f)))
+    _rc, _s = _run('frames', _f)
+    check('frames: 書かれた見方の表を、展開した一覧で出す', _rc == 0 and '| G | ? 争えるか | 「C」、「P」 | 「R」 | 「A」、「B」、「Q」 | @丁から見て足りる 〔doubtful〕 |' in _s and 'F1 甲の答え（A）' in _s, _s)
+    check('frames: 固定しない結論と見方ごとの結論を並べる', '| 利益がある〔事案〕 | 成り立つ | 成り立つ | 成り立たない |' in _s, _s)
+    _s = _run('summary', _f, '--frame', 'G')[1]
+    check('summary --frame 見方: 中身と疑わしい審査を見出しに出し、コマンドに見方の名前を付ける', '見方 「G」: 採る' in _s and '〔doubtful〕' in _s.split('\n')[2] and '--frame G E1' in _s, _s)
+    check('explain --frame 見方: not で挙げた主張と、同じ問いのほかの答えを分ける', '見方が「採らない」と挙げた' in _run('explain', _f, 'E1', '利益がある', '--frame', 'G')[1]
+          and '「? 許されるか」への答えとして' in _run('explain', _f, 'E1', '許される', '--frame', 'G')[1])
+    check('--frame: 主張の中の答えの名前で選べる', core.frames_module().frame_theory(_t, ['甲の答え']).frame_names == ['A'])
+    check('--frame: 見方とほかの問いのフレームを重ねられる', len(core.frames_module().frame_theory(_t, ['E', 'Q']).frame_out) == 3)
+    check('--frame: 食い違う見方とフレームは一緒に選べない', '一緒には選べません' in _run('summary', _f, '--frame', 'E', '--frame', 'A')[1] and '一緒には選べません' in _run('summary', _f, '--frame', 'G', '--frame', 'R')[1] + _run('summary', _mk('w', _base + '? x: ( not $A )@x as N\n'), '--frame', 'N', '--frame', 'A')[1])
+    _f = _mk('late', _base.replace('事実B@評価B', '事実B@評価B as 乙の答え'))
+    check('--frame: 事実に付いた名前なら、正しい位置を案内する', '? 問い as 名前' in _run('summary', _f, '--frame', '乙の答え')[1])
+    # 知らせること
+    _f = _mk('fail', _base.replace('%規範C\n        <= 事実C@評価C', '%規範C\n        <= 事実C@評価C\n    $A') + '? 許されるか: ( $C )@x as E\n? 許されるか: ( not $A & not $B & not $C )@x as N\n')
+    _s = _run('frames', _f)[1]
+    check('frames: 採ると挙げた主張が成り立たない見方と、答えが残らない見方を知らせる', '採ると挙げた主張「C」が、この見方では成り立たない' in _s and '採る答えが一つも残らない' in _s, _s)
+    _f = _mk('only', '#単独 <= 事案: (\n    %要件 <= 事実@評価\n) >> 結論 as 単\n? 問い: ( not $単 )@x as E\n')
+    _rc, _s = _run('frames', _f)
+    check('frames: 二つ以上の答えのある問いがなくても、見方があれば出す', _rc == 0 and '| E |' in _s, _s)
+    # シナリオと掛け合わせる・版の差分・複数のファイル
+    _f = _mk('sc', _base + _g, '', '[scenario 事例1]\ndrop "事実C"\n')
+    check('見方とシナリオを掛け合わせる', 'は、この見方では' in _run('frames', _f, '--scenario', '事例1')[1].replace('が、この', 'は、この') and '--scenario 事例1 --frame G' in _run('summary', _f, '--scenario', '事例1', '--frame', 'G')[1])
+    check('diff: 見方の変化を出す', '「G」: （なし） → 採る' in _run('diff', _mk('n', _base), _f)[1])
+    open(os.path.join(_d, 'part.matcha'), 'w', encoding='utf-8').write(_g)
+    _f2 = os.path.join(_d, 'multi.mext')
+    open(_f2, 'w', encoding='utf-8').write('@mext 1\ntheory: n.matcha\ntheory: part.matcha\n')
+    _mt = theory(_f2)
+    check('見方を別のファイルに書ける', [len(v['take']) for v in _mt.views] == [1, 2] and 'part:L2' in _run('summary', _f2)[1], _run('summary', _f2)[1])
+    check('connectives・lean・points は、見方のある理論でも動く', all(_run(c, _f)[0] in (0, None) for c in ('connectives', 'lean', 'points', 'sensitivity', 'lint', 'solve', 'report')))
+    # 二つの判決の見方（mext-examples の記事 No.17 の形）
+    _j = ('#一審甲 <= 訴え: (\n    ? 違法になるか\n      => %r1 <= f1@e1\n) >> 違法になる as 関係あり\n#二審甲 <= 訴え: (\n    ? 違法になるか\n      => %r2 <= f2@e2\n) >> not 違法になる as 関係なし\n'
+          '#一審乙 <= 訴え: (\n    ? 争えるか\n      => %r3 <= f3@e3\n) >> not 争える as 一審の答え\n#二審乙 <= 訴え: (\n    $関係なし\n    ? 争えるか\n      => %r4 <= f4@e4\n) >> 争える as 控訴審の答え\n'
+          '#却下 <= 訴え: (\n    $一審の答え\n) >> 不適法である as 不適法\n#適法 <= 訴え: (\n    $控訴審の答え\n) >> 適法である as 適法\n'
+          '? 適法か: ( $関係あり & $一審の答え )@大阪地裁から見て足りる as 大阪地裁\n? 適法か: ( $関係なし & $控訴審の答え )@大阪高裁から見て足りる as 大阪高裁\n')
+    _s = _run('frames', _mk('j', _j))[1]
+    check('二つの判決の見方', bool(re.search(r'\| 不適法である〔訴え〕 \| [^|]+ \| 成り立つ \| 成り立たない \|', _s) and re.search(r'\| 適法である〔訴え〕 \| [^|]+ \| 成り立たない \| 成り立つ \|', _s)), _s)
+    try:
+        _en = ("#one <= x: (\n    ? may it as first\n      => %n1 <= f1@e1\n) >> it may as A\n#two <= x: (\n    ? may it\n      => %n2 <= f2@e2\n) >> not it may as B\n"
+               "? may it: ( $A )@sufficient in D's view as D\n? may it: ( $D & not $A & $B ) as E\n")
+        _f = _mk('en', _en)
+        for _c in (('frames', _f), ('summary', _f, '--frame', 'E'), ('explain', _f, 'E1', 'it may', '--frame', 'E'), ('audit', _f)):
+            _s = _run(*_c, '--lang', 'en')[1]
+            check('英語: 見方の出力に日本語が混ざらない ' + _c[0], _s and not re.search(r'[ぁ-んァ-ヶ一-龥]', _s), _s)
+        _s = str(core.mc.check_text(_en + '? q: ( $A | $B ) as F\n? q: ( not $D & $A & $x ) as G\n')[1][0])
+        check('英語: 見方の誤り', not re.search(r'[ぁ-んァ-ヶ一-龥]', _s), _s)
+    finally:
+        core.set_lang('ja')
+
 # --- 感度分析: 組で外すと新たに成り立つ結論と、優先を一つ足した結果（0.14.0。religious_studies からの報告）
 with tempfile.TemporaryDirectory() as _d:
     def _run(*a):

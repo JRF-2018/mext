@@ -178,8 +178,8 @@ class Lexer:
                 i += 1
                 continue
             two = s[i:i + 2]
-            # --- as ラベル（行頭の継続行）
-            if expect_elem or first:
+            # --- as ラベル（行頭の継続行と、閉じ括弧の直後。( … ) as 名前）
+            if expect_elem or first or (self.toks[-1].type == 'RPAREN' and s[i - 1:i].isspace()):
                 m = AS_LINE_START_RE.match(s, i)
                 if m and (first or s[i - 1:i].isspace()):
                     emit('AS', m.group(1), i)
@@ -321,7 +321,7 @@ class Lexer:
 # ---------------------------------------------------------------------------
 class Node:
     def __init__(self, kind, tok, line_indent, is_root):
-        self.kind = kind            # document section claim req issue plain ref fact group priority exclusive
+        self.kind = kind            # document section claim req issue view（見方の宣言） plain ref fact group priority exclusive
         self.line = tok.line if tok else 0
         self.col = tok.col if tok else 0
         self.line_indent = line_indent
@@ -343,6 +343,8 @@ class Node:
         self.eval = None            # @評価（fact / group）
         self.op = None              # group: AND / OR
         self.items = []             # group / section / document の子
+        self.members = None         # view（見方の宣言）に挙げた参照 [(ref のノード, 採るか)]
+        self.take, self.drop = [], []   # view を展開した結果: 採る・採らない主張（claim のノード）
         self.seps = []
 
     SLOTS = ('facts', 'body', 'reason', 'norm', 'application')
@@ -817,6 +819,152 @@ def effective_mark(node):
     return None
 
 
+NOT_REF_RE = re.compile(r'^not\s*\$(' + LABEL_CHARS + r')$')
+TEXT_REF_RE = re.compile(r'\$(' + LABEL_CHARS + r')')
+
+
+def view_members(n):
+    """見方の : の中身が主張への参照（$X・not $X・!$X）だけなら [(ノード, 採るか)]。そうでなければ None。
+    区切りが & でなくても（, や |）参照だけが並んでいれば、間違った書き方として [(ノード, None)] を含めて返す"""
+    if n.kind == 'group':
+        if n.eval and not getattr(n, '_top', False):
+            return None
+        out = []
+        for x in n.items:
+            m = view_members(x)
+            if m is None:
+                return None
+            out += m
+        if n.op == 'OR':
+            out.append((n, None))
+        return out or None
+    if n.facts or n.body or n.conclusion or n.excepts or n.label or n.basis:
+        return None
+    if n.kind == 'ref':
+        return [(n, n.mark != '!')]
+    if n.kind == 'plain' and not n.mark:
+        if NOT_REF_RE.match(n.head):
+            return [(n, False)]
+        parts = [p.strip() for p in re.split(r'[,、，]', n.head)]
+        if len(parts) > 1 and all(NOT_REF_RE.match(p) or re.match(r'^!?\$' + LABEL_CHARS + '$', p) for p in parts):
+            return [(n, None)]
+    return None
+
+
+def find_views(items, diags):
+    """一番外側の「? 問い: ( $甲 & not $乙 )@評価 as 名前」を、見方の宣言（kind='view'）と読む（0.16.0）。
+    見方は「どの主張を採り、どれを採らないか」の一覧で、理論には入らない。as がないものや、参照のほかのものを含むものは、今までどおりの論点"""
+    for n in items:
+        if n.kind == 'section':
+            find_views(n.items, diags)
+            continue
+        if n.kind != 'issue' or n.application is None or n.reason or n.norm or n.facts or n.conclusion or n.excepts or n.mark:
+            continue
+        n.application._top = True
+        ms = view_members(n.application)
+        if ms is None:
+            continue
+        if n.label is None:
+            if any(not take for _, take in ms):
+                diags.append(Diag('warning', n.line, n.col, _t(
+                    'この論点（?）には as 名前 がないので、見方の宣言ではなく、ふつうの論点と読みました（!$ラベル は「採らない」ではなく否定と読まれる）。'
+                    '見方にするなら ? 問い: ( $甲 & not $乙 )@評価 as 名前 と書いてください',
+                    'this issue (?) has no “as name”, so it is read as an ordinary issue, not as the declaration of a view (!$label is read as a negation, not as “not adopted”). '
+                    'To declare a view, write ? question: ( $a & not $b )@evaluation as name')))
+            continue
+        n.kind = 'view'
+        n.members = []
+        for x, take in ms:
+            if take is None:
+                diags.append(Diag('error', x.line, x.col, _t(
+                    '見方の中の区切りは & か改行です（| は、どちらを採るかが決まらない）' if x.kind == 'group' else '見方の中の区切りは & か改行です（, では一つの文言と読まれる）',
+                    'separate the members of a view with & or newlines (| does not say which one is adopted)' if x.kind == 'group'
+                    else 'separate the members of a view with & or newlines (a list with commas is read as one text)')))
+                continue
+            if x.kind == 'plain':        # not $X は、採らない主張への参照
+                x.kind, x.head, x.mark = 'ref', NOT_REF_RE.match(x.head).group(1), '!'
+            n.members.append((x, take))
+
+
+def claim_of_labels(doc, labels):
+    """ラベル -> そのラベルが指す主張のノード。主張のラベルと、主張の中の論点に付けた答えの名前（? 問い as 名前）"""
+    out = {}
+
+    def rec(n, owner):
+        if n.kind == 'claim':
+            owner = n
+        if n.label and labels.get(n.label) is n and (n.kind == 'claim' or (n.kind == 'issue' and owner is not None)):
+            out[n.label] = owner
+        for c in n.children():
+            rec(c, owner)
+    rec(doc, None)
+    return out
+
+
+def expand_views(doc, labels, Dn, diags):
+    """見方の参照を展開し、採る主張と採らない主張（take・drop）を決める。
+    見方から見方への参照は、一覧を足し合わせる。直接書いた行は、参照先から来たものに勝つ。参照先どうしが食い違えばエラー"""
+    views = [n for n in doc.walk() if n.kind == 'view']
+    if not views:
+        return
+    claims = claim_of_labels(doc, labels)
+    done, active = {}, []
+
+    def name(c):
+        return next((f'${k}' for k, v in claims.items() if v is c and labels[k] is c), f'#{c.head}')
+
+    def expand(v):
+        if id(v) in done:
+            return done[id(v)]
+        active.append(v)
+        own, inherited = {}, {}
+        for x, take in v.members:
+            t = labels.get(x.head)
+            if t is None:
+                continue                 # 未定義は、参照の検査で知らせる
+            if t.kind == 'view':
+                if not take:
+                    diags.append(Dn('error', x, _t('見方 ${h} に not は付けられません（何を採らないのかが決まらない）。採らない主張を一つずつ挙げてください',
+                                                   'a view (${h}) cannot be negated (it does not say what is not adopted). List the claims not adopted one by one', h=x.head)))
+                elif t in active:
+                    diags.append(Dn('error', x, _t('見方の参照が循環しています: {p}', 'views refer to each other in a cycle: {p}',
+                                                   p=' → '.join(f'${a.label}' for a in active[active.index(t):] + [t]))))
+                else:
+                    for c, (s, _via) in expand(t).items():
+                        inherited.setdefault(c, []).append((s, x))
+                continue
+            c = claims.get(x.head)
+            if c is None:
+                diags.append(Dn('error', x, _t('見方に挙げられるのは、主張（#）、主張の中の論点（?）に付けた名前、ほかの見方だけです: ${h}',
+                                               'a view can list only claims (#), names given to issues (?) inside claims, and other views: ${h}', h=x.head)))
+                continue
+            if take and not any(y.kind == 'issue' for y in c.walk()):
+                diags.append(Dn('error', x, _t('${h} は、どの問い（?）にも答えていない主張なので、見方に挙げても外れる答えがなく、効きません。'
+                                               '問いに答えている主張を挙げるか、採らない主張を not $ラベル で挙げてください',
+                                               '${h} is a claim that answers no question (?), so listing it excludes nothing and has no effect. '
+                                               'List a claim that answers a question, or list the claims not adopted with not $label', h=x.head)))
+            if own.get(c, take) != take:
+                diags.append(Dn('error', x, _t('同じ主張 {c} を、採る方と採らない方（not）の両方に挙げています', 'the claim {c} is listed both as adopted and as not adopted (not)', c=name(c))))
+            own.setdefault(c, take)
+        out = {}
+        for c, ss in inherited.items():
+            if c in own:
+                continue
+            if len({s for s, _x in ss}) > 1:
+                diags.append(Dn('error', v, _t('参照した見方が、主張 {c} を採るかどうかで食い違っています（採る: {a}、採らない: {b}）。この見方に {c} か not {c} を直接書いて決めてください',
+                                               'the referenced views disagree on the claim {c} (adopted: {a}; not adopted: {b}). Decide by writing {c} or not {c} directly in this view',
+                                               c=name(c), a=', '.join(f'${x.head}' for s, x in ss if s), b=', '.join(f'${x.head}' for s, x in ss if not s))))
+            out[c] = ss[0]
+        out.update({c: (s, None) for c, s in own.items()})
+        active.pop()
+        done[id(v)] = out
+        return out
+    for v in views:
+        e = expand(v)
+        v.take = [c for c, (s, _x) in e.items() if s]
+        v.drop = [c for c, (s, _x) in e.items() if not s]
+
+
 def check_semantics(doc, diags):
     def Dn(level, n, msg):
         return Diag(level, n.line, n.col, msg, getattr(n, 'file', None))
@@ -828,7 +976,23 @@ def check_semantics(doc, diags):
                 diags.append(Dn('error', n, _t('ラベル {a} が重複しています（L{b}）', 'duplicate label {a} (L{b})', a=n.label, b=labels[n.label].line)))
             else:
                 labels[n.label] = n
+    expand_views(doc, labels, Dn, diags)
+    in_view = {id(x) for v in doc.walk() if v.kind == 'view' for x in v.application.walk()}
     for n in doc.walk():
+        if id(n) not in in_view:
+            for e in ([n.head] if n.kind == 'ref' else []) + n.excepts + (list(n.head) if n.kind == 'priority' else []):
+                if e in labels and labels[e].kind == 'view':
+                    diags.append(Dn('error', n, _t('${e} は見方の名前なので、ここでは参照できません（見方は理論の外で「どの主張を採るか」を選ぶもので、成り立つ・成り立たないがない）。'
+                                                   '採る主張を直接並べてください。見方は、ほかの見方からだけ参照できます',
+                                                   '${e} is the name of a view and cannot be referenced here (a view chooses, from outside the theory, which claims to adopt; it does not itself hold or fail). '
+                                                   'List the adopted claims directly. Only another view can refer to a view', e=e)))
+            for tx in ([n.head] if n.kind in ('fact', 'plain', 'claim', 'req', 'issue') and n.head else []) + ([n.conclusion['text']] if n.conclusion else []):
+                hit = [m for m in (x.rstrip(',、，.。') for x in TEXT_REF_RE.findall(tx)) if m in labels]
+                if hit:
+                    diags.append(Dn('warning', n, _t('文言「{h}」の中の ${e} は、参照ではなく文字として読まれました。参照は、& か改行で区切って $ラベル だけを書きます'
+                                                     '（not $ラベル が「採らない」の意味になるのは、一番外側の見方の宣言 ? 問い: ( … ) as 名前 の中だけ）',
+                                                     '${e} inside the text “{h}” is read as characters, not as a reference. Write $label alone, separated by & or a newline '
+                                                     '(not $label means “not adopted” only inside the declaration of a view, ? question: ( … ) as name, at the top level)', h=tx, e=hit[0])))
         if n.kind == 'ref' and n.head not in labels:
             diags.append(Dn('error', n, _t('${h} は定義されていません', '${h} is not defined', h=n.head)))
         for e in n.excepts:
@@ -875,7 +1039,7 @@ def check_semantics(doc, diags):
                                             '英文の中の as なら、文を言い換えて行末に「as 単語」が来ないようにしてください',
                                             '“as {l}” after the fact “{h}” is read as a label. If “as” belongs to the sentence, '
                                             'rephrase so that the line does not end with “as <word>”', h=n.head, l=n.label)))
-        if n.kind in ('fact', 'plain', 'claim', 'req', 'issue') and n.head:
+        if n.kind in ('fact', 'plain', 'claim', 'req', 'issue', 'view') and n.head:
             if re.search(r'\b(AND|OR|NOT)\b', n.head):
                 diags.append(Dn('warning', n, _t('AND/OR/NOT が文言中にあります。Matcha の論理演算子は & と | です', 'AND/OR/NOT appears in the text. The logical operators of Matcha are & and |')))
         # 成否の印の伝播
@@ -929,6 +1093,8 @@ def fmt_head(n):
         s = m + (qtext(n) if n.quote else f'%{n.head}')
     elif n.kind == 'issue':
         s = f'{m}? {n.head}'
+    elif n.kind == 'view':
+        s = _t('[見方] ? {h}', '[view] ? {h}', h=n.head)
     elif n.kind == 'ref':
         s = f'{m}${n.head}'
     elif n.kind == 'fact':
@@ -986,6 +1152,7 @@ def parse_text(text, file=None):
     doc = Parser(toks, diags).parse_document()
     for d in diags:
         d.file = file
+    find_views(doc.items, diags)
     if file:
         for n in doc.walk():
             n.file = file

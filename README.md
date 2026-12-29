@@ -8,7 +8,7 @@
 
 > **注意**
 > - [Matcha](https://www.elecode.jp/matcha) は花房孟胤氏による法的推論の形式言語である。本リポジトリはその文法を、公開されている用例から読み取って実装したものである。
-> - 本リポジトリの例外記法 **Matcha-D（`!>` / `>> not`・`>> !` / `:: 優先`（`:: priority`）/ `:: 択一`（`:: exclusive`）、主張への `as` 名前付け、英文のための `"要件"`）は非公式の拡張で、Elecode／花房氏とは無関係である**。
+> - 本リポジトリの例外記法 **Matcha-D（`!>` / `>> not`・`>> !` / `:: 優先`（`:: priority`）/ `:: 択一`（`:: exclusive`）/ 見方の宣言、主張への `as` 名前付け、英文のための `"要件"`）は非公式の拡張で、Elecode／花房氏とは無関係である**。
 > - 名前付けの `as`・参照の `$`・見出しの `::`・コメントの `//` は、花房氏の連載の用例にあるものを使っている（詳しくは [docs/matcha_grammar.md](docs/matcha_grammar.md) §1・§5）。
 
 ## なぜ mext か
@@ -160,6 +160,7 @@ mext connectives examples/sublease.mext           # 結び方の感度: AND / OR
 mext scenarios examples/sublease_scenarios.mext   # 一つの規範に複数の事例（[scenario]）をかけ、期待の成否を表にする
 mext scenarios NEW.mext --against OLD.mext        # 同じ事例を旧い書き起こしにもかけ、帰結の変化を示す（改正の回帰検査）
 mext frames examples/rival_answers.mext           # 同じ問い（?）への答えを一つずつ立てて解き直す（個別には explain・summary の --frame 名前）
+mext frames examples/declared_views.mext          # 答えの組み合わせに名前を付けた見方（? 問い: ( $甲 & not $乙 ) as 名前）ごとの結論
 mext conflicts X.mext                             # 事実を開いたまま、解消されない衝突・働きえない主張・働かない例外を探す
 mext points X.mext                                # 要点の候補（衝突・飛躍・評価しだい・補った前提しだい・空振り・働かない例外）を影響の順に
 mext audit X.mext                                 # 分析の手順の抜けの点検（✓ / ✗ / －）

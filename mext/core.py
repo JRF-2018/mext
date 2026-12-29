@@ -86,6 +86,7 @@ class Theory:
         # 論点の答えの十分さ（「この理由で問いに答えたことになるか」。結論には効かない）:
         # dict(key, line, evals=[(評価の原子の文言, 評価)], review=ok|doubtful|reject|None, note, file, missing=[…], q=論点のリテラル)
         self.issue_status = []
+        self.views = []        # 見方の宣言（理論には入らない）: dict(name, head, line, file, take=[主張], drop=[主張], evals, review, note)
         self.notes = []
         self.extra_facts = []  # [extra] の fact で足したリテラル
         self.exclusives = []   # 択一の宣言: dict(atom, members=[リテラル], line, extra=[extra] に書いたか, file)
@@ -366,6 +367,8 @@ class Compiler:
         self.texts = set()        # 変換の前の原子の文言（same / neg で合併・否定された側も含む）
         self.claim_keys = set()
         self.pending_excl = []    # 択一の宣言（主張は後で定義されることがある）
+        self.claim_lits = {}      # 主張のノード -> リテラル（見方の宣言が挙げる主張を引くため）
+        self.view_nodes = []
         self.owner = None         # いま変換している主張（論点を、それを要件に持つ主張に結びつけるため）
         self.eval_base = {}       # 要件の並びに付けた @評価 の原子 -> 評価される並びのリテラル（並びの否定から上位の否定を導くため）
 
@@ -451,6 +454,7 @@ class Compiler:
             t = self.failure_concl.get(label, self.th.labels.get(label))
             if t is not None and t != r and self.th.by_id[abs(t)].kind in ('claim', 'concl'):
                 self.define(r, [t], line, _t('{l} ${b} の参照', '{l} reference to ${b}', l=self.loc(line), b=label))
+        self.th.views = [self.view(n, f) for n, f in self.view_nodes]
         for kw, labels, line, f in self.pending_excl:
             ms = [self.th.labels[x] for x in labels if x in self.th.labels]
             if len(ms) >= 2:
@@ -488,6 +492,16 @@ class Compiler:
                     self.th.add_rule([o, x], -y, ln, note)
         self.th.exclusives.append({'atom': o, 'members': list(members), 'line': ln, 'extra': extra, 'file': file})
 
+    def view(self, n, f):
+        """見方の宣言。原子も規則も作らない。@評価 の審査は、見方の名前（か 名前@評価）で引く"""
+        ev = n.application.eval if n.application.kind == 'group' else None
+        auto = not ev
+        ev = ev or (ANSWER_EV_JA if re.search(r'[ぁ-んァ-ヶ一-龥]', n.head or '') else ANSWER_EV_EN)
+        rv = self.ai.review.get(f'{n.label}@{ev}') or self.ai.review.get(n.label)
+        return {'name': n.label, 'head': re.sub(r'\s+', ' ', f'? {n.head}'), 'line': n.line, 'file': f, 'eval': ev, 'auto': auto,
+                'take': [self.claim_lits[id(c)] for c in n.take], 'drop': [self.claim_lits[id(c)] for c in n.drop],
+                'review': rv[0] if rv else None, 'note': rv[1] if rv else ''}
+
     def top(self, n):
         if n.kind == 'section':
             for c in n.items:
@@ -496,6 +510,8 @@ class Compiler:
             self.th.priority.add((n.head[0], n.head[1]))
         elif n.kind == 'exclusive':
             self.pending_excl.append((n.suffix or '択一', n.head, self.loc(n.line), self.file))
+        elif n.kind == 'view':
+            self.view_nodes.append((n, self.file))
         else:
             self.elem(n, '')
 
@@ -583,6 +599,7 @@ class Compiler:
             k_text += f' [{label}]'      # ラベルがあれば常に付ける（同名の主張を見分けるため）
         self.claim_keys.add(k_text)
         k = self.lit('claim', k_text, n.line, aliases=(label, f'#{head}'))
+        self.claim_lits[id(n)] = k
         if n.label:
             self.th.labels[n.label] = k
         # 要件の原子を区別する「主張の名前」: ラベルがあればラベル、なければ主張名（重複すれば [位置] を付ける）
@@ -772,7 +789,7 @@ class Compiler:
         status = next((s for s in ('reject', 'doubtful', 'ok') if s in st), None)
         self.th.issue_status.append({'key': key, 'line': n.line, 'evals': list(zip(names, [e for e, _ in evs])), 'auto': auto,
                                      'review': status, 'note': (rv[1] if rv else ''), 'file': self.file,
-                                     'missing': missing, 'q': q, 'bare': re.sub(r'\s+', ' ', bare), 'owner': self.owner,
+                                     'missing': missing, 'q': q, 'label': n.label, 'bare': re.sub(r'\s+', ' ', bare), 'owner': self.owner,
                                      'norm': self.elem_text(n.norm) if n.norm is not None else ''})
 
     @staticmethod
@@ -1238,6 +1255,7 @@ def scope(th, exts, pref):
             'evals': len(st), 'unreviewed': sum(1 for x in st if x is None), 'ok': st.count('ok'),
             'doubtful': st.count('doubtful'), 'reject': st.count('reject'),
             'answers': sum(1 for x in getattr(th, 'issue_status', []) for _ in x['evals']),
+            'views': [v['review'] for v in getattr(th, 'views', [])],
             'apps': len(getattr(th, 'app_status', [])),
             'apps_reviewed': [x for x in getattr(th, 'app_status', []) if x[2]],
             'finals': finals, 'finals_hold': [l for l in finals if sk and l in sk],
@@ -1259,6 +1277,11 @@ def scope_text(th, sc):
     if sc.get('answers'):
         t = t[:-1] if t.endswith(' ') else t
         t += _t('うち論点の答えの評価 {a} 個（結論には効かない）。', ' Of these, {a} evaluate answers to issues (they do not affect conclusions). ', a=sc['answers'])
+    if sc.get('views'):
+        vs = sc['views']
+        t += _t('書かれた見方 {n} 個（未審査 {u}・ok {o}・doubtful {d}・reject {r}。上の評価の数には入れない。--frame で選んだときだけ使い、固定しない結論には効かない）。',
+                '{n} declared views (unreviewed {u}, ok {o}, doubtful {d}, reject {r}; not counted above. Used only when chosen with --frame, with no effect on the unfixed conclusions). ',
+                n=len(vs), u=vs.count(None), o=vs.count('ok'), d=vs.count('doubtful'), r=vs.count('reject'))
     rv = sc.get('apps_reviewed') or []
     if sc.get('apps') and (rv or not sc['evals']):
         # 評価（@）のないあてはめは確定規則として読まれ、評価の集計に入らない。審査が書かれていれば、その内訳を出す
@@ -1478,9 +1501,10 @@ def build_from_docs(mf, ai, files, docs):
     comp.extra(extra, mf.errs)
     scenario_evals(comp, th, mf)
     known = set(th.atoms) | set(th.aliases)
+    view_names = {x for v in th.views for x in (v['name'], f"{v['name']}@{v['eval']}")}
     for t in list(ai.same) + list(ai.same.values()) + list(ai.neg) + list(ai.neg.values()) \
             + list(ai.failure) + list(ai.effect) + list(ai.review) + list(ai.fact_kinds):
-        if t not in known and ai.canon(t) not in known:
+        if t not in known and ai.canon(t) not in known and not (t in ai.review and t in view_names):
             hint = ''
             if '@' in t:     # 評価の文言なら、同じ「@評価」を持つ原子を候補として示す（書き起こしを直した後の付け替えのため）
                 ev = t.rsplit('@', 1)[1]
@@ -2110,6 +2134,11 @@ def explain_lines(th, l, E, depth=0, seen=None, depth_limit=None, _pos_limit=Non
     out.append(head + _t(' はこの Extension に含まれない', ' is not in this Extension'))
     fo = getattr(th, 'frame_out', {})
     if l in fo:         # 反論に負けたのでも、要件が足りないのでもなく、フレームが採らない答え
+        if not fo[l]:
+            out.append(pad + _t('  理由: 見方が「採らない」と挙げた主張なので、このフレーム（{f}）では採らない（否定されたのではない）',
+                                '  reason: the view lists it as not adopted, so it is not adopted in this frame ({f}) (it is not refuted)',
+                                f=', '.join(th.frame_names)))
+            return out
         out.append(pad + _t('  理由: 「{b}」への答えとして、このフレーム（{f}）では採らない（--frame による。否定されたのではない）',
                             '  reason: as an answer to “{b}”, it is not adopted in this frame ({f}) (because of --frame; it is not refuted)',
                             b=fo[l], f=', '.join(th.frame_names)))

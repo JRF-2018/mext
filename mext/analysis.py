@@ -255,7 +255,8 @@ def supplied_hint(th, t, where='supplied'):
     if l is None:
         return _t('理論にない文言', 'text not in the theory')
     if abs(l) in getattr(th, 'frame_out', {}):
-        return _t('このフレームでは採らない答えの主張（--frame を外せば、また効く）', 'a claim whose answer is not adopted in this frame (it counts again without --frame)')
+        return _t('このフレームでは採らない答えの主張（--frame を外せば、また効く）', 'a claim whose answer is not adopted in this frame (it counts again without --frame)') \
+            if getattr(th, 'frame_out', {})[abs(l)] else _t('この見方では採らない主張（--frame を外せば、また効く）', 'a claim not adopted in this view (it counts again without --frame)')
     k = th.by_id[abs(l)].kind
     if k in ('concl', 'claim'):
         if sup:
@@ -830,6 +831,8 @@ def connective_groups(th):
             claim = n
         if n.kind in ('req', 'issue'):
             req = n
+        if n.kind == 'view':
+            return               # 見方の中の並びは、理論の結び方ではない
         if n.kind == 'group' and len(n.items) >= 2 and n.op in ('AND', 'OR'):
             out.append((f, n, claim, req))
         for k in ('facts', 'body', 'reason', 'norm', 'application'):
@@ -1426,6 +1429,7 @@ def summary_md(th, mf, path):
                       '(doubtful does not stop inference. To contest it, rewrite the application as `fact@evaluation` so that the sensitivity analysis can remove it)'))
     out += same_question_lines(th, exts, pref)
     out += issue_answer_lines(th, exts, pref)
+    out += core.frames_module().view_lines(th, path)
     sj = shared_judgments(res)
     if sj:
         out += ['', _t('## 複数の経路に共通する判断', '## Judgments shared by several paths'), '']
@@ -1512,7 +1516,10 @@ def similar(a, b):
 
 
 def walk(n):
+    """構文木をたどる。見方の宣言（view）は理論に入らないので、中の参照には入らない"""
     yield n
+    if n.kind == 'view':
+        return
     for k in ('facts', 'body', 'reason', 'norm', 'application'):
         x = getattr(n, k, None)
         if x is not None:
@@ -1958,6 +1965,16 @@ def diff_md(pa, pb, ta, tb, mfa, mfb, kinds, sens=True):
         none = _t('なし', 'none')
         out += ['', _t('実際に効いた審査が変わった評価:', 'Evaluations whose effective review changed:'), '']
         out += [f'- {q(x)}: {a or none} → {b or none}' for x, a, b in ch_rv]
+    fr = core.frames_module()
+    va, vb = ({v['name']: v for v in t.views} for t in (ta, tb))
+    if va != vb:
+        rows = []
+        for n in list(dict.fromkeys([*va, *vb])):
+            a, b = (fr.view_text(t, v[n]) if n in v else None for t, v in ((ta, va), (tb, vb)))
+            if a != b:
+                rows.append(f'- {q(n)}: {a or _t("（なし）", "(none)")} → {b or _t("（なし）", "(none)")}')
+        if rows:
+            out += ['', _t('書かれた見方の変化（固定しない結論には効かない）:', 'Changes in declared views (no effect on the unfixed conclusions):'), ''] + rows
     # 依存の変化（単独で外すと成り立たなくなる前提。前提は文言で対応づける）
     if sens:
         da, db = dependency(ta), dependency(tb)
@@ -2127,6 +2144,10 @@ def audit(path):
         return (_t(': ', ': ') + join(q(core.qs(t)[1:-1]) for t in ts[:5]) + (_t(' ほか {n} 個', ' and {n} more', n=len(ts) - 5) if len(ts) > 5 else '')) if ts else ''
     add(sc['unreviewed'] == 0, _t('評価の審査（review）', 'reviews of evaluations'),
         _t('未審査 {n} 個 / 評価 {m} 個', 'unreviewed {n} of {m}', n=sc['unreviewed'], m=sc['evals']) + which(sc.get('unreviewed_texts', [])))
+    if sc['views']:
+        add(None not in sc['views'], _t('見方の審査（review）', 'reviews of views'),
+            _t('未審査 {n} 個 / 見方 {m} 個', 'unreviewed {n} of {m}', n=sc['views'].count(None), m=len(sc['views']))
+            + which([v['name'] for v in th.views if v['review'] is None]))
     if sc.get('facts_total'):
         add(sc['facts']['未分類'] == 0, _t('事実の種別（fact-kind）', 'kinds of facts (fact-kind)'),
             _t('未分類 {n} 個 / 事実 {m} 個', 'unclassified {n} of {m}', n=sc['facts']['未分類'], m=sc['facts_total'])
