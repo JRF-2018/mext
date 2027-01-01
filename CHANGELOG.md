@@ -9,6 +9,7 @@
   - **注意**: 見方を書いたファイルを 0.15.3 までの版で読むと、エラーなしにふつうの論点と読まれ、結論の表が変わる。0.16.0 以降を使う。
   - 既存の例の結果: `examples/` と mext-examples の記事の summary・frames・lint・verify（`examples/` は connectives も）は 0.15.3 と同じ。
   - 例 `examples/declared_views`。
+  - 手引き `docs/workflow.md` に §10「指示書に従ったかを点検する」を、README（日英）にその案内を足した（2027-01-02、v0.16.0 のタグの後。文書だけの変更。JRF の発案）。
 - **0.15.3**（2026-12-29）: 大きな文書の手引きを実際の本で使って見つかった直し（mext-examples からの報告、handoff/2026-12-29-from-mext-examples-large-document-first-use.md）
   - **速くした**: 衝突しうるデフォルトが 12 個以下のとき、その組をすべて試して Extension を列挙していたのを、12 個を超えるときと同じ枝刈りの探索に替えた。報告の理論の `summary --scenario` は約 26 秒から約 1.3 秒になった。Extension の集合も番号の順も変わらない（`tests/run_enum_tests.py` で、乱数で作った理論を旧い列挙と突き合わせる）。
   - **直し**: `mext scenarios --against` と `points --against` は、事例の評価（`fact "記述@評価" -> "要件"`）を、要件が相手の理論にあっても飛ばしていて、見かけの変化が出ることがあった。相手の理論でも働かせるようにした。

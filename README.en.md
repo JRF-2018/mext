@@ -144,7 +144,7 @@ For a **large document** such as a whole book, the AI by default fixes a questio
 
 > Following docs/workflow.md of https://github.com/JRF-2018/mext, argue for "[claim]". Go back and forth between simulations and mext, and stop after each round to report.
 
-The same guide covers verdicts against a criteria document (including comparing two different documents) and recording decisions so that they can be checked against outcomes later.
+The same guide covers verdicts against a criteria document (including comparing two different documents) and recording decisions so that they can be checked against outcomes later. It also shows how to check, against the record of the work, whether an AI followed its instructions (§10).
 
 ## Usage
 
